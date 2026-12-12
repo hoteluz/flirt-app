@@ -27,7 +27,6 @@ async function renderLikesTab() {
   const ids = items.map(x => x.swiper_id);
   const { data: users } = await sb.from('profiles').select('*').in('id', ids);
   const userMap = new Map((users || []).map(u => [u.id, u]));
-  const prem = isUserPremium(APP_STATE.profile);
 
   listEl.innerHTML = items.map(item => {
     const u = userMap.get(item.swiper_id);
@@ -37,21 +36,6 @@ async function renderLikesTab() {
       ? (isRu ? '⭐ СУПЕР ЛАЙК' : '⭐ SUPER LAYK')
       : (isRu ? '❤️ ЛАЙК' : '❤️ LAYK');
 
-    if (!prem) {
-      return `
-        <div class="bg-white rounded-2xl p-3 border border-[#dbece4] flex items-center gap-3">
-          <div class="w-16 h-16 rounded-2xl overflow-hidden bg-slate-200 shrink-0">
-            <img src="${photo}" class="w-full h-full object-cover blur-lock" />
-          </div>
-          <div class="flex-1 min-w-0">
-            <div class="font-bold text-sm text-slate-800">****, ${u.age} · <span class="text-rose-500 text-xs">${badge}</span></div>
-            <p class="text-[11px] text-slate-500 mt-0.5">${isRu ? 'Оформите Premium, чтобы увидеть и написать' : "Kim ekanligini ko'rish va yozish uchun Premium oling"}</p>
-            <button onclick="switchTab('premium')" class="mt-2 px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs">${isRu ? '👑 Открыть с Premium' : '👑 Premium bilan ochish'}</button>
-          </div>
-        </div>
-      `;
-    }
-
     return `
       <div class="bg-white rounded-2xl p-3 border border-[#dbece4] flex items-center gap-3">
         <img src="${photo}" onclick="openUserProfileModal('${u.id}')" class="w-16 h-16 rounded-2xl object-cover border border-[#dbece4] shrink-0 cursor-pointer" />
@@ -60,12 +44,28 @@ async function renderLikesTab() {
           <div class="text-[11px] text-rose-500 font-bold">${badge}</div>
           <div class="flex gap-2 mt-2">
             <button onclick="openUserProfileModal('${u.id}')" class="px-3 py-1.5 rounded-xl bg-[#effaf5] border border-[#dbece4] text-xs font-bold text-slate-700">${isRu ? '👤 Профиль' : '👤 Profil'}</button>
-            <button onclick='openChatWithId("${u.id}")' class="px-3 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-bold">${isRu ? '💬 Написать' : '💬 Xabar'}</button>
+            <button onclick='acceptLikeAndChat("${u.id}")' class="px-3 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-bold">${isRu ? '💬 Принять и написать' : '💬 Qabul qilish va yozish'}</button>
           </div>
         </div>
       </div>
     `;
   }).join('');
+}
+
+async function acceptLikeAndChat(userId) {
+  const myId = APP_STATE.profile.id;
+  await sb.from('swipes').upsert({
+    swiper_id: myId,
+    target_id: userId,
+    action: 'like',
+  }, { onConflict: 'swiper_id,target_id' });
+
+  await sb.from('matches').upsert({
+    user1_id: myId < userId ? myId : userId,
+    user2_id: myId < userId ? userId : myId,
+  }, { onConflict: 'user1_id,user2_id' });
+
+  openChatWithId(userId);
 }
 
 // --- 2. CHAT BO'LIMI (TZ 11-band) ---
@@ -409,7 +409,6 @@ async function openNotifications() {
 
   const { data: users } = await sb.from('profiles').select('*').in('id', ids);
   const map = new Map((users || []).map(u => [u.id, u]));
-  const prem = isUserPremium(APP_STATE.profile);
 
   let html = '';
   (unread || []).forEach(m => {
@@ -432,8 +431,8 @@ async function openNotifications() {
     html += `
       <div class="p-3 rounded-2xl bg-rose-50/60 border border-rose-200 flex items-center justify-between gap-2">
         <div class="flex items-center gap-2.5 min-w-0">
-          <img src="${u.photos?.[0] || ''}" class="w-10 h-10 rounded-full object-cover ${prem ? '' : 'blur-lock'}" />
-          <div class="min-w-0"><div class="font-bold text-xs truncate">❤️ ${prem ? u.first_name : '****'}</div><div class="text-[11px] text-rose-600">${l.action === 'superlike' ? (isRu ? 'Поставил(а) супер лайк' : 'Super layk bosdi') : (isRu ? 'Поставил(а) лайк' : 'Layk bosdi')}</div></div>
+          <img src="${u.photos?.[0] || ''}" class="w-10 h-10 rounded-full object-cover" />
+          <div class="min-w-0"><div class="font-bold text-xs truncate">❤️ ${u.first_name}</div><div class="text-[11px] text-rose-600">${l.action === 'superlike' ? (isRu ? 'Поставил(а) супер лайк' : 'Super layk bosdi') : (isRu ? 'Поставил(а) лайк' : 'Layk bosdi')}</div></div>
         </div>
         <button onclick="closeGenericModal(); switchTab('likes')" class="px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-600 text-xs font-bold shrink-0">${isRu ? 'Смотреть' : "Ko'rish"}</button>
       </div>
