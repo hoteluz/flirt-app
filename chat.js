@@ -1,12 +1,17 @@
 let mediaRecorder = null;
 let voiceChunks = [];
 let isRecordingVoice = false;
+let voiceCancelled = false;
+let voiceTimerInterval = null;
+let voiceStartTime = 0;
 let chatMsgCache = {};
 let typingTimer = null;
 let lastTypingSent = 0;
 let chatPinBottomUntil = 0;
 let chatResizeObserver = null;
 let flirtAudioCtx = null;
+let chatLiveSyncTimer = null;
+let presenceTimer = null;
 
 function unlockNotifAudio() {
   try {
@@ -36,22 +41,26 @@ function playNotifSound(pushTitle, pushBody) {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (AudioCtx) {
       if (!flirtAudioCtx) flirtAudioCtx = new AudioCtx();
+      const triggerBeep = () => {
+        const now = flirtAudioCtx.currentTime;
+        [660, 880].forEach((freq, i) => {
+          const osc = flirtAudioCtx.createOscillator();
+          const gain = flirtAudioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + i * 0.11);
+          gain.gain.setValueAtTime(0.2, now + i * 0.11);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.11 + 0.22);
+          osc.connect(gain);
+          gain.connect(flirtAudioCtx.destination);
+          osc.start(now + i * 0.11);
+          osc.stop(now + i * 0.11 + 0.23);
+        });
+      };
       if (flirtAudioCtx.state === 'suspended') {
-        flirtAudioCtx.resume().catch(() => {});
+        flirtAudioCtx.resume().then(triggerBeep).catch(() => {});
+      } else {
+        triggerBeep();
       }
-      const now = flirtAudioCtx.currentTime;
-      [660, 880].forEach((freq, i) => {
-        const osc = flirtAudioCtx.createOscillator();
-        const gain = flirtAudioCtx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, now + i * 0.11);
-        gain.gain.setValueAtTime(0.18, now + i * 0.11);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.11 + 0.22);
-        osc.connect(gain);
-        gain.connect(flirtAudioCtx.destination);
-        osc.start(now + i * 0.11);
-        osc.stop(now + i * 0.11 + 0.23);
-      });
     }
   } catch (e) {}
 
@@ -60,6 +69,41 @@ function playNotifSound(pushTitle, pushBody) {
       new Notification(pushTitle, { body: pushBody || '' });
     }
   } catch (e) {}
+}
+
+function formatVoiceDur(sec) {
+  if (!isFinite(sec) || sec <= 0) return '0:00';
+  const s = Math.floor(sec);
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${r < 10 ? '0' : ''}${r}`;
+}
+
+function formatPartnerOnlineStatus(lastSeenAt) {
+  const isRu = APP_STATE.lang === 'ru';
+  if (!lastSeenAt) return isRu ? 'Был(а) недавно' : 'Yaqinda faol edi';
+  const diffMs = Date.now() - new Date(lastSeenAt).getTime();
+  if (diffMs < 120000) return isRu ? '● В сети' : '● Onlayn';
+  return formatTimeAgo(lastSeenAt);
+}
+
+function updatePartnerStatusUi(lastSeenAt) {
+  const statusEl = document.getElementById('chat-partner-status');
+  if (!statusEl) return;
+  const txt = formatPartnerOnlineStatus(lastSeenAt);
+  const isOnline = txt.includes('Onlayn') || txt.includes('сети');
+  statusEl.className = isOnline ? 'text-[11px] text-emerald-600 font-bold' : 'text-[11px] text-slate-500';
+  statusEl.textContent = txt;
+}
+
+function updateVideoMenuLabel() {
+  const menu = document.getElementById('chat-media-menu');
+  if (!menu) return;
+  menu.querySelectorAll('span, label, button').forEach(el => {
+    if (el.textContent && el.textContent.includes('10s')) {
+      el.textContent = el.textContent.replace('10s', '20s');
+    }
+  });
 }
 
 function forceVideoUnmute(v) {
@@ -280,11 +324,13 @@ async function acceptLikeAndChat(userId) {
 // --- 2. CHAT BO'LIMI (TZ 11-band) ---
 async function renderChatTab() {
   const isRu = APP_STATE.lang === 'ru';
+  updateVideoMenuLabel();
   if (APP_STATE.activeChatPartner) {
     document.getElementById('chat-list-view').classList.add('hidden');
     setFullscreenChatLayout(true);
     return;
   }
+  stopChatLiveSync();
   setFullscreenChatLayout(false);
   document.getElementById('chat-list-view').classList.remove('hidden');
 
@@ -374,6 +420,55 @@ function bindChatTypingInput() {
   inp.dataset.typingBound = '1';
 }
 
+function startChatLiveSync() {
+  stopChatLiveSync();
+  chatLiveSyncTimer = setInterval(async () => {
+    const partner = APP_STATE.activeChatPartner;
+    if (!partner || !APP_STATE.profile) return;
+    const myId = APP_STATE.profile.id;
+
+    const [{ data: freshPartner }, { data: newIncoming }] = await Promise.all([
+      sb.from('profiles').select('last_seen_at').eq('id', partner.id).maybeSingle(),
+      sb.from('messages')
+        .select('*')
+        .or(`and(sender_id.eq.${myId},receiver_id.eq.${partner.id}),and(sender_id.eq.${partner.id},receiver_id.eq.${myId})`)
+        .order('created_at', { ascending: true }),
+    ]);
+
+    if (freshPartner?.last_seen_at) {
+      partner.last_seen_at = freshPartner.last_seen_at;
+      const statusEl = document.getElementById('chat-partner-status');
+      if (statusEl && !statusEl.textContent.includes('✍️')) {
+        updatePartnerStatusUi(freshPartner.last_seen_at);
+      }
+    }
+
+    if (newIncoming) {
+      const visible = newIncoming.filter(m =>
+        (m.sender_id === myId && !m.deleted_by_sender) ||
+        (m.sender_id === partner.id && !m.deleted_by_receiver)
+      );
+      const hasDiff = visible.length !== Object.keys(chatMsgCache).length ||
+        visible.some(m => !chatMsgCache[m.id] || chatMsgCache[m.id].is_read !== m.is_read || chatMsgCache[m.id].text !== m.text);
+      if (hasDiff) {
+        const unreadIds = visible.filter(m => m.sender_id === partner.id && !m.is_read).map(m => m.id);
+        if (unreadIds.length) {
+          await sb.from('messages').update({ is_read: true }).in('id', unreadIds);
+        }
+        renderMessagesFromList(visible);
+        refreshNotificationBadges();
+      }
+    }
+  }, 3000);
+}
+
+function stopChatLiveSync() {
+  if (chatLiveSyncTimer) {
+    clearInterval(chatLiveSyncTimer);
+    chatLiveSyncTimer = null;
+  }
+}
+
 async function openChatWithUser(user) {
   APP_STATE.activeChatPartner = user;
   chatPinBottomUntil = Date.now() + 3000;
@@ -381,11 +476,10 @@ async function openChatWithUser(user) {
   else renderChatTab();
 
   bindChatTypingInput();
+  updateVideoMenuLabel();
   document.getElementById('chat-partner-avatar').src = user.photos?.[0] || '';
   document.getElementById('chat-partner-name').textContent = `${user.first_name}, ${user.age}`;
-  const statusEl = document.getElementById('chat-partner-status');
-  statusEl.className = 'text-[11px] text-slate-500';
-  statusEl.textContent = formatTimeAgo(user.last_seen_at);
+  updatePartnerStatusUi(user.last_seen_at);
 
   await sb.from('messages')
     .update({ is_read: true })
@@ -395,9 +489,12 @@ async function openChatWithUser(user) {
 
   await loadChatMessages();
   refreshNotificationBadges();
+  startChatLiveSync();
 }
 
 function closeChatRoom() {
+  stopChatLiveSync();
+  cancelVoiceRecord();
   APP_STATE.activeChatPartner = null;
   closeChatActionModal();
   const picker = document.getElementById('chat-emoji-picker');
@@ -407,6 +504,7 @@ function closeChatRoom() {
 
 function openChatPartnerProfile() {
   if (APP_STATE.activeChatPartner) {
+    stopChatLiveSync();
     setFullscreenChatLayout(false);
     openUserProfileModal(APP_STATE.activeChatPartner.id);
   }
@@ -434,7 +532,16 @@ function buildChatBubbleHtml(m) {
         </button>
       </div>`;
   } else if (m.media_type === 'voice') {
-    content = `<audio src="${m.media_url}" controls onclick="event.stopPropagation()" class="w-52 h-9"></audio>`;
+    content = `
+      <div class="space-y-1" onclick="event.stopPropagation()">
+        <audio src="${m.media_url}" controls preload="metadata"
+          onloadedmetadata="const d=this.parentElement.querySelector('.voice-dur');if(d)d.textContent=formatVoiceDur(this.duration);"
+          class="w-52 h-9"></audio>
+        <div class="flex items-center justify-between text-[10px] opacity-85 px-1">
+          <span>🎙️ ${isRu ? 'Голосовое' : 'Ovozli xabar'}</span>
+          <span class="voice-dur font-bold">--:--</span>
+        </div>
+      </div>`;
   } else {
     content = `<p class="text-sm break-words">${escapeHtml(m.text || '')}</p>`;
   }
@@ -447,7 +554,7 @@ function buildChatBubbleHtml(m) {
     : '';
 
   return `
-    <div class="flex flex-col ${mine ? 'items-end' : 'items-start'}">
+    <div id="msg-wrap-${m.id}" class="flex flex-col ${mine ? 'items-end' : 'items-start'}">
       <div onclick="openMessageActions('${m.id}', ${mine})"
         class="max-w-[80%] rounded-2xl px-3.5 py-2 cursor-pointer active:scale-[0.98] transition ${mine ? 'bg-teal-600 text-white' : 'bg-white border border-[#dbece4] text-slate-900'} shadow-xs">
         ${content}
@@ -459,12 +566,31 @@ function buildChatBubbleHtml(m) {
   `;
 }
 
-async function loadChatMessages() {
+function renderMessagesFromList(msgs) {
   const isRu = APP_STATE.lang === 'ru';
+  const box = document.getElementById('chat-messages');
+  if (!box) return;
+  chatMsgCache = {};
+  msgs.forEach(m => { chatMsgCache[m.id] = m; });
+
+  if (!msgs.length) {
+    box.innerHTML = `<div class="text-center text-xs text-slate-400 py-10">${isRu ? 'Начните общение первым.' : "Suhbatni birinchi bo'lib boshlang."}</div>`;
+    return;
+  }
+
+  const wasNearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 240;
+  box.innerHTML = `<div id="chat-messages-inner" class="space-y-2.5">${msgs.map(buildChatBubbleHtml).join('')}</div>`;
+  observeChatInnerResize();
+  if (Date.now() < chatPinBottomUntil || wasNearBottom) {
+    scrollChatToBottom();
+    requestAnimationFrame(scrollChatToBottom);
+  }
+}
+
+async function loadChatMessages() {
   const partner = APP_STATE.activeChatPartner;
   if (!partner) return;
   const myId = APP_STATE.profile.id;
-  const box = document.getElementById('chat-messages');
   chatPinBottomUntil = Date.now() + 2500;
 
   const { data } = await sb
@@ -478,20 +604,56 @@ async function loadChatMessages() {
     (m.sender_id === partner.id && !m.deleted_by_receiver)
   );
 
-  chatMsgCache = {};
-  msgs.forEach(m => { chatMsgCache[m.id] = m; });
-
-  if (!msgs.length) {
-    box.innerHTML = `<div class="text-center text-xs text-slate-400 py-10">${isRu ? 'Начните общение первым.' : "Suhbatni birinchi bo'lib boshlang."}</div>`;
-    return;
-  }
-
-  box.innerHTML = `<div id="chat-messages-inner" class="space-y-2.5">${msgs.map(buildChatBubbleHtml).join('')}</div>`;
-  observeChatInnerResize();
-  scrollChatToBottom();
-  requestAnimationFrame(scrollChatToBottom);
+  renderMessagesFromList(msgs);
   setTimeout(scrollChatToBottom, 150);
   setTimeout(scrollChatToBottom, 450);
+}
+
+function appendOptimisticMessage(m) {
+  chatMsgCache[m.id] = m;
+  chatPinBottomUntil = Date.now() + 1200;
+  const inner = document.getElementById('chat-messages-inner');
+  const box = document.getElementById('chat-messages');
+  if (inner) {
+    inner.insertAdjacentHTML('beforeend', buildChatBubbleHtml(m));
+    scrollChatToBottom();
+  } else if (box) {
+    box.innerHTML = `<div id="chat-messages-inner" class="space-y-2.5">${buildChatBubbleHtml(m)}</div>`;
+    observeChatInnerResize();
+    scrollChatToBottom();
+  }
+}
+
+function appendTempUploadBubble(tempId, type, previewUrl) {
+  const isRu = APP_STATE.lang === 'ru';
+  const label = isRu ? '⏳ Отправка...' : '⏳ Yuborilmoqda...';
+  let innerHtml = '';
+  if (type === 'image') {
+    innerHtml = `<img src="${previewUrl}" class="w-[210px] h-[240px] object-cover rounded-xl opacity-80" />`;
+  } else if (type === 'video') {
+    innerHtml = `<video src="${previewUrl}" playsinline muted class="w-[240px] h-[200px] object-contain rounded-xl bg-black opacity-80"></video>`;
+  } else {
+    innerHtml = `<div class="text-xs font-semibold py-1">🎙️ ${label}</div>`;
+  }
+  const html = `
+    <div id="${tempId}" class="flex flex-col items-end">
+      <div class="max-w-[80%] rounded-2xl px-3.5 py-2 bg-teal-600/80 text-white shadow-xs">
+        ${innerHtml}
+        <div class="text-[11px] font-bold mt-1">${label}</div>
+      </div>
+    </div>
+  `;
+  const inner = document.getElementById('chat-messages-inner');
+  const box = document.getElementById('chat-messages');
+  chatPinBottomUntil = Date.now() + 1200;
+  if (inner) {
+    inner.insertAdjacentHTML('beforeend', html);
+    scrollChatToBottom();
+  } else if (box) {
+    box.innerHTML = `<div id="chat-messages-inner" class="space-y-2.5">${html}</div>`;
+    observeChatInnerResize();
+    scrollChatToBottom();
+  }
 }
 
 function openMessageActions(msgId, mine) {
@@ -543,7 +705,6 @@ async function sendTextMessage() {
   input.value = '';
   const picker = document.getElementById('chat-emoji-picker');
   if (picker) picker.classList.add('hidden');
-  chatPinBottomUntil = Date.now() + 800;
 
   const { data } = await sb.from('messages').insert({
     sender_id: APP_STATE.profile.id,
@@ -552,24 +713,12 @@ async function sendTextMessage() {
     media_type: 'text',
   }).select().single();
 
-  if (data) {
-    chatMsgCache[data.id] = data;
-    const inner = document.getElementById('chat-messages-inner');
-    const box = document.getElementById('chat-messages');
-    if (inner) {
-      inner.insertAdjacentHTML('beforeend', buildChatBubbleHtml(data));
-      scrollChatToBottom();
-    } else if (box) {
-      box.innerHTML = `<div id="chat-messages-inner" class="space-y-2.5">${buildChatBubbleHtml(data)}</div>`;
-      observeChatInnerResize();
-      scrollChatToBottom();
-    }
-  } else {
-    loadChatMessages();
-  }
+  if (data) appendOptimisticMessage(data);
+  else loadChatMessages();
 }
 
 function toggleChatMediaMenu() {
+  updateVideoMenuLabel();
   document.getElementById('chat-media-menu').classList.toggle('hidden');
 }
 
@@ -600,46 +749,127 @@ async function sendChatMedia(input, type) {
   const file = input.files?.[0];
   if (!file || !APP_STATE.activeChatPartner) return;
   document.getElementById('chat-media-menu').classList.add('hidden');
+  const partnerId = APP_STATE.activeChatPartner.id;
 
   if (type === 'video') {
+    const previewUrl = URL.createObjectURL(file);
     const v = document.createElement('video');
     v.preload = 'metadata';
     v.onloadedmetadata = async () => {
-      URL.revokeObjectURL(v.src);
-      if (v.duration > 11) {
-        alert(isRu ? 'Видео в чате не должно превышать 10 секунд!' : 'Chatda video 10 soniyadan oshmasligi kerak!');
+      if (v.duration > 21) {
+        URL.revokeObjectURL(previewUrl);
+        alert(isRu ? 'Видео в чате не должно превышать 20 секунд!' : 'Chatda video 20 soniyadan oshmasligi kerak!');
         return;
       }
+      const tempId = `temp_${Date.now()}`;
+      appendTempUploadBubble(tempId, 'video', previewUrl);
       const url = await uploadMediaFile(file, 'chat_videos');
+      URL.revokeObjectURL(previewUrl);
       await sb.from('messages').insert({
         sender_id: APP_STATE.profile.id,
-        receiver_id: APP_STATE.activeChatPartner.id,
+        receiver_id: partnerId,
         media_url: url,
         media_type: 'video',
       });
+      document.getElementById(tempId)?.remove();
       loadChatMessages();
     };
-    v.src = URL.createObjectURL(file);
+    v.src = previewUrl;
   } else {
+    const previewUrl = URL.createObjectURL(file);
+    const tempId = `temp_${Date.now()}`;
+    appendTempUploadBubble(tempId, 'image', previewUrl);
     const url = await uploadMediaFile(file, 'chat_images');
+    URL.revokeObjectURL(previewUrl);
     await sb.from('messages').insert({
       sender_id: APP_STATE.profile.id,
-      receiver_id: APP_STATE.activeChatPartner.id,
+      receiver_id: partnerId,
       media_url: url,
       media_type: 'image',
     });
+    document.getElementById(tempId)?.remove();
     loadChatMessages();
   }
   input.value = '';
 }
 
+function showVoiceRecordingBar() {
+  const isRu = APP_STATE.lang === 'ru';
+  const inp = document.getElementById('chat-input');
+  const inputRow = inp?.parentElement;
+  if (inputRow) inputRow.classList.add('hidden');
+
+  let bar = document.getElementById('flirt-voice-bar');
+  if (bar) bar.remove();
+
+  bar = document.createElement('div');
+  bar.id = 'flirt-voice-bar';
+  bar.className = 'flex items-center justify-between gap-2 bg-white border border-[#dbece4] rounded-2xl px-3 py-2 shadow-xs';
+  bar.innerHTML = `
+    <button type="button" onclick="cancelVoiceRecord()" class="px-3 py-2 rounded-xl bg-rose-50 text-rose-600 text-xs font-bold active:scale-95 transition">
+      🗑 ${isRu ? 'Отмена' : 'Bekor qilish'}
+    </button>
+    <div class="flex items-center gap-2 font-bold text-sm text-slate-800">
+      <span class="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse"></span>
+      <span id="flirt-voice-timer">0:00</span>
+    </div>
+    <button type="button" onclick="finishAndSendVoiceRecord()" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold active:scale-95 transition">
+      ➤ ${isRu ? 'Отправить' : 'Yuborish'}
+    </button>
+  `;
+  if (inputRow && inputRow.parentNode) {
+    inputRow.parentNode.insertBefore(bar, inputRow.nextSibling);
+  }
+}
+
+function hideVoiceRecordingBar() {
+  if (voiceTimerInterval) {
+    clearInterval(voiceTimerInterval);
+    voiceTimerInterval = null;
+  }
+  document.getElementById('flirt-voice-bar')?.remove();
+  const inp = document.getElementById('chat-input');
+  const inputRow = inp?.parentElement;
+  if (inputRow) inputRow.classList.remove('hidden');
+}
+
+function cancelVoiceRecord() {
+  if (!isRecordingVoice) {
+    hideVoiceRecordingBar();
+    return;
+  }
+  voiceCancelled = true;
+  isRecordingVoice = false;
+  try { mediaRecorder.stop(); } catch (e) {}
+  hideVoiceRecordingBar();
+  const btn = document.getElementById('btn-voice-rec');
+  if (btn) {
+    btn.innerHTML = `🎙️ <span>${t('sendVoice')}</span>`;
+    btn.classList.remove('bg-rose-100', 'text-rose-700');
+  }
+}
+
+function finishAndSendVoiceRecord() {
+  if (!isRecordingVoice) return;
+  voiceCancelled = false;
+  isRecordingVoice = false;
+  try { mediaRecorder.stop(); } catch (e) {}
+  hideVoiceRecordingBar();
+  const btn = document.getElementById('btn-voice-rec');
+  if (btn) {
+    btn.innerHTML = `🎙️ <span>${t('sendVoice')}</span>`;
+    btn.classList.remove('bg-rose-100', 'text-rose-700');
+  }
+}
+
 async function toggleVoiceRecord() {
   const isRu = APP_STATE.lang === 'ru';
-  const btn = document.getElementById('btn-voice-rec');
+  document.getElementById('chat-media-menu')?.classList.add('hidden');
   if (!isRecordingVoice) {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       voiceChunks = [];
+      voiceCancelled = false;
       const mimeType = MediaRecorder.isTypeSupported('audio/webm')
         ? 'audio/webm'
         : (MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '');
@@ -649,10 +879,13 @@ async function toggleVoiceRecord() {
       };
       mediaRecorder.onstop = async () => {
         stream.getTracks().forEach(t => t.stop());
+        if (voiceCancelled || !voiceChunks.length) return;
         const actualType = mediaRecorder.mimeType || mimeType || 'audio/mp4';
         const ext = actualType.includes('webm') ? 'webm' : 'm4a';
         const blob = new Blob(voiceChunks, { type: actualType });
         const file = new File([blob], `voice_${Date.now()}.${ext}`, { type: actualType });
+        const tempId = `temp_${Date.now()}`;
+        appendTempUploadBubble(tempId, 'voice', '');
         const url = await uploadMediaFile(file, 'chat_voices');
         await sb.from('messages').insert({
           sender_id: APP_STATE.profile.id,
@@ -660,20 +893,22 @@ async function toggleVoiceRecord() {
           media_url: url,
           media_type: 'voice',
         });
+        document.getElementById(tempId)?.remove();
         loadChatMessages();
       };
       mediaRecorder.start();
       isRecordingVoice = true;
-      btn.textContent = isRu ? '⏹️ Стоп' : '⏹️ To‘xtatish';
-      btn.classList.add('bg-rose-100', 'text-rose-700');
+      voiceStartTime = Date.now();
+      showVoiceRecordingBar();
+      voiceTimerInterval = setInterval(() => {
+        const el = document.getElementById('flirt-voice-timer');
+        if (el) el.textContent = formatVoiceDur((Date.now() - voiceStartTime) / 1000);
+      }, 500);
     } catch (e) {
       alert(isRu ? 'Нет доступа к микрофону.' : 'Mikrofonga ruxsat berilmadi.');
     }
   } else {
-    mediaRecorder.stop();
-    isRecordingVoice = false;
-    btn.innerHTML = `🎙️ <span>${t('sendVoice')}</span>`;
-    btn.classList.remove('bg-rose-100', 'text-rose-700');
+    finishAndSendVoiceRecord();
   }
 }
 
@@ -702,6 +937,14 @@ function subscribeRealtime() {
   const myId = APP_STATE.profile.id;
   if (APP_STATE.realtimeChannel) sb.removeChannel(APP_STATE.realtimeChannel);
 
+  if (!presenceTimer) {
+    presenceTimer = setInterval(() => {
+      if (APP_STATE.profile?.id) {
+        sb.from('profiles').update({ last_seen_at: new Date().toISOString() }).eq('id', APP_STATE.profile.id);
+      }
+    }, 30000);
+  }
+
   APP_STATE.realtimeChannel = sb.channel('flirt-realtime')
     .on('broadcast', { event: 'typing' }, ({ payload }) => {
       if (payload?.to === myId && APP_STATE.activeChatPartner?.id === payload.from) {
@@ -713,8 +956,7 @@ function subscribeRealtime() {
           clearTimeout(typingTimer);
           typingTimer = setTimeout(() => {
             if (APP_STATE.activeChatPartner?.id === payload.from) {
-              statusEl.className = 'text-[11px] text-slate-500';
-              statusEl.textContent = formatTimeAgo(APP_STATE.activeChatPartner.last_seen_at);
+              updatePartnerStatusUi(APP_STATE.activeChatPartner.last_seen_at);
             }
           }, 2500);
         }
@@ -722,11 +964,14 @@ function subscribeRealtime() {
     })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `receiver_id=eq.${myId}` }, async payload => {
       const isRu = APP_STATE.lang === 'ru';
-      playNotifSound('Flirt', payload.new?.text || (isRu ? 'Новое сообщение' : 'Yangi xabar'));
-      if (APP_STATE.activeTab === 'chat' && APP_STATE.activeChatPartner?.id === payload.new?.sender_id) {
-        await sb.from('messages').update({ is_read: true }).eq('id', payload.new.id);
-        loadChatMessages();
-      } else if (APP_STATE.activeTab === 'chat') {
+      const msg = payload.new;
+      playNotifSound('Flirt', msg?.text || (isRu ? 'Новое сообщение' : 'Yangi xabar'));
+      if (APP_STATE.activeChatPartner && String(APP_STATE.activeChatPartner.id) === String(msg?.sender_id)) {
+        if (msg && !chatMsgCache[msg.id]) {
+          appendOptimisticMessage(msg);
+        }
+        await sb.from('messages').update({ is_read: true }).eq('id', msg.id);
+      } else if (APP_STATE.activeTab === 'chat' && !APP_STATE.activeChatPartner) {
         renderChatTab();
       }
       refreshNotificationBadges();
@@ -744,6 +989,14 @@ function subscribeRealtime() {
         refreshNotificationBadges();
       }
     })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'matches' }, payload => {
+      const m = payload.new;
+      if (!m || (m.user1_id !== myId && m.user2_id !== myId)) return;
+      const isRu = APP_STATE.lang === 'ru';
+      playNotifSound('Flirt', isRu ? '🎉 Ваш лайк приняли!' : '🎉 Laykingiz qabul qilindi!');
+      refreshNotificationBadges();
+      if (APP_STATE.activeTab === 'chat' && !APP_STATE.activeChatPartner) renderChatTab();
+    })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'profile_views', filter: `viewed_id=eq.${myId}` }, () => {
       const isRu = APP_STATE.lang === 'ru';
       playNotifSound('Flirt', isRu ? '👀 Новый гость в профиле!' : '👀 Profilingizga mehmon kirdi!');
@@ -757,10 +1010,11 @@ async function refreshNotificationBadges() {
   const myId = APP_STATE.profile.id;
   const lastSeenNotif = localStorage.getItem('flirt_notif_seen_at') || new Date(0).toISOString();
 
-  const [{ data: unreadMsgs }, { data: newLikesData }, { count: newViews }, matchedIds, { data: admins }] = await Promise.all([
+  const [{ data: unreadMsgs }, { data: newLikesData }, { count: newViews }, { data: newMatches }, matchedIds, { data: admins }] = await Promise.all([
     sb.from('messages').select('sender_id').eq('receiver_id', myId).eq('is_read', false),
     sb.from('swipes').select('swiper_id').eq('target_id', myId).in('action', ['like', 'superlike']).gt('created_at', lastSeenNotif),
     sb.from('profile_views').select('id', { count: 'exact', head: true }).eq('viewed_id', myId).gt('viewed_at', lastSeenNotif),
+    sb.from('matches').select('user1_id, user2_id, created_at').or(`user1_id.eq.${myId},user2_id.eq.${myId}`).gt('created_at', lastSeenNotif),
     getMatchedUserIds(myId),
     sb.from('profiles').select('id').eq('is_admin', true),
   ]);
@@ -769,15 +1023,20 @@ async function refreshNotificationBadges() {
   const chatTotal = (unreadMsgs || []).length;
   const unreadAdminCount = (unreadMsgs || []).filter(m => adminIds.has(m.sender_id)).length;
   const newLikesCount = (newLikesData || []).filter(l => !matchedIds.has(l.swiper_id)).length;
-  const notifTotal = newLikesCount + (newViews || 0) + unreadAdminCount;
+  const newMatchesCount = (newMatches || []).length;
+  const notifTotal = newLikesCount + (newViews || 0) + unreadAdminCount + newMatchesCount;
 
   const chatBadge = document.getElementById('nav-chat-badge');
   const notifBadge = document.getElementById('notif-badge');
 
-  chatBadge.textContent = chatTotal;
-  chatBadge.classList.toggle('hidden', chatTotal === 0);
-  notifBadge.textContent = notifTotal;
-  notifBadge.classList.toggle('hidden', notifTotal === 0);
+  if (chatBadge) {
+    chatBadge.textContent = chatTotal;
+    chatBadge.classList.toggle('hidden', chatTotal === 0);
+  }
+  if (notifBadge) {
+    notifBadge.textContent = notifTotal;
+    notifBadge.classList.toggle('hidden', notifTotal === 0);
+  }
 }
 
 async function openNotifications() {
@@ -787,11 +1046,12 @@ async function openNotifications() {
 
   localStorage.setItem('flirt_notif_seen_at', new Date().toISOString());
 
-  const [{ data: admins }, { data: unread }, { data: likes }, { data: views }, matchedIds] = await Promise.all([
+  const [{ data: admins }, { data: unread }, { data: likes }, { data: views }, { data: recentMatches }, matchedIds] = await Promise.all([
     sb.from('profiles').select('id').eq('is_admin', true),
     sb.from('messages').select('sender_id, text, created_at').eq('receiver_id', myId).eq('is_read', false).order('created_at', { ascending: false }).limit(15),
     sb.from('swipes').select('swiper_id, action, created_at').eq('target_id', myId).in('action', ['like', 'superlike']).order('created_at', { ascending: false }).limit(10),
     sb.from('profile_views').select('viewer_id, viewed_at').eq('viewed_id', myId).order('viewed_at', { ascending: false }).limit(10),
+    sb.from('matches').select('user1_id, user2_id, created_at').or(`user1_id.eq.${myId},user2_id.eq.${myId}`).order('created_at', { ascending: false }).limit(10),
     getMatchedUserIds(myId),
   ]);
 
@@ -800,11 +1060,13 @@ async function openNotifications() {
   const adminIds = new Set((admins || []).map(a => a.id));
   const adminUnread = (unread || []).filter(m => adminIds.has(m.sender_id));
   const pendingLikes = (likes || []).filter(l => !matchedIds.has(l.swiper_id));
+  const matchPartnerIds = (recentMatches || []).map(m => (m.user1_id === myId ? m.user2_id : m.user1_id));
 
   const ids = Array.from(new Set([
     ...adminUnread.map(x => x.sender_id),
     ...pendingLikes.map(x => x.swiper_id),
     ...(views || []).map(x => x.viewer_id),
+    ...matchPartnerIds,
   ]));
 
   if (!ids.length) {
@@ -827,6 +1089,21 @@ async function openNotifications() {
           <div class="min-w-0"><div class="font-bold text-xs truncate">🛡️ Admin (${u.first_name})</div><div class="text-[11px] text-slate-700 truncate">${escapeHtml(m.text || (isRu ? 'Сообщение' : 'Xabar'))}</div></div>
         </div>
         <button onclick='closeGenericModal(); openChatWithId("${u.id}")' class="px-3 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-bold shrink-0">${isRu ? 'Открыть' : 'Ochish'}</button>
+      </div>
+    `;
+  });
+
+  (recentMatches || []).forEach(m => {
+    const pid = m.user1_id === myId ? m.user2_id : m.user1_id;
+    const u = map.get(pid);
+    if (!u) return;
+    html += `
+      <div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <img src="${u.photos?.[0] || ''}" class="w-10 h-10 rounded-full object-cover" />
+          <div class="min-w-0"><div class="font-bold text-xs truncate">🎉 ${u.first_name}</div><div class="text-[11px] text-emerald-700">${isRu ? 'Принял(а) ваш запрос!' : 'So‘rovingizni qabul qildi!'}</div></div>
+        </div>
+        <button onclick='closeGenericModal(); openChatWithId("${u.id}")' class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shrink-0">${isRu ? 'Написать' : 'Yozish'}</button>
       </div>
     `;
   });
@@ -896,8 +1173,8 @@ async function openUserProfileModal(userId) {
 
   const photos = u.photos?.length ? u.photos : ['https://placehold.co/400x500?text=No+Photo'];
   const backLabel = isRu ? '← Назад' : '← Ortga';
-  const statusText = formatTimeAgo(u.last_seen_at);
-  const isOnline = statusText === t('online');
+  const statusText = formatPartnerOnlineStatus(u.last_seen_at);
+  const isOnline = statusText.includes('Onlayn') || statusText.includes('сети');
 
   view.innerHTML = `
     <div class="flex items-center justify-between bg-white rounded-2xl px-3.5 py-2.5 border border-[#dbece4] shadow-xs">
@@ -910,7 +1187,7 @@ async function openUserProfileModal(userId) {
         <img src="${photos[0]}" onclick="openLightbox(${JSON.stringify(photos).replace(/"/g, '&quot;')}, 0)"
           class="w-full h-full object-cover cursor-pointer no-save" oncontextmenu="return false" />
         <div class="absolute bottom-3 left-3">
-          <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${isOnline ? 'bg-emerald-500 text-white' : 'bg-slate-900/75 text-white'}">● ${statusText}</span>
+          <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${isOnline ? 'bg-emerald-500 text-white' : 'bg-slate-900/75 text-white'}">${statusText}</span>
         </div>
       </div>
 
