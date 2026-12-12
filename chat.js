@@ -28,6 +28,20 @@ function playNotifSound() {
   } catch (e) {}
 }
 
+function ensureGenericModalOnTop() {
+  const mg = document.getElementById('modal-generic');
+  if (mg) mg.style.zIndex = '9990';
+}
+
+function forceVideoUnmute(v) {
+  if (!v) return;
+  try {
+    v.muted = false;
+    v.defaultMuted = false;
+    v.volume = 1;
+  } catch (e) {}
+}
+
 function scrollChatToBottom() {
   const box = document.getElementById('chat-messages');
   if (box) {
@@ -334,7 +348,13 @@ function buildChatBubbleHtml(m) {
   } else if (m.media_type === 'video') {
     content = `
       <div class="space-y-1.5" onclick="event.stopPropagation()">
-        <video src="${m.media_url}" controls playsinline onloadedmetadata="this.muted=false;this.volume=1;onChatMediaLoad()" onplay="this.muted=false;this.volume=1;" class="w-[240px] h-[200px] object-contain rounded-xl bg-black"></video>
+        <video src="${m.media_url}" controls playsinline preload="metadata"
+          onclick="forceVideoUnmute(this)"
+          onloadedmetadata="forceVideoUnmute(this);onChatMediaLoad()"
+          onloadeddata="forceVideoUnmute(this)"
+          onplay="forceVideoUnmute(this)"
+          onplaying="forceVideoUnmute(this)"
+          class="w-[240px] h-[200px] object-contain rounded-xl bg-black"></video>
         <button type="button" onclick="openVideoFullscreen('${m.media_url}')" class="w-full py-1.5 rounded-lg ${mine ? 'bg-white/20 text-white' : 'bg-[#effaf5] text-teal-800 border border-[#dbece4]'} text-xs font-bold">
           ⛶ ${isRu ? 'На весь экран' : 'Katta ekran'}
         </button>
@@ -418,6 +438,7 @@ function openMessageActions(msgId, mine) {
       </button>
     </div>
   `);
+  ensureGenericModalOnTop();
 }
 
 function openEditMessageForm(msgId) {
@@ -432,6 +453,7 @@ function openEditMessageForm(msgId) {
       </button>
     </div>
   `);
+  ensureGenericModalOnTop();
 }
 
 async function saveEditedMessage(msgId) {
@@ -712,6 +734,7 @@ async function openNotifications() {
 
   if (!ids.length) {
     openGenericModal(title, `<p class="text-slate-500 text-center py-6">${isRu ? 'Новых уведомлений нет.' : 'Yangi bildirishnomalar yo‘q.'}</p>`);
+    ensureGenericModalOnTop();
     return;
   }
 
@@ -766,6 +789,7 @@ async function openNotifications() {
   });
 
   openGenericModal(title, html);
+  ensureGenericModalOnTop();
 }
 
 // --- 4. ALOHIDA FOYDALANUVCHI PROFIL SAHIFASI ---
@@ -849,7 +873,13 @@ async function openUserProfileModal(userId) {
         ${u.video_url ? `
           <div class="space-y-1.5 pt-1">
             <div class="text-xs font-bold text-slate-700">${isRu ? '🎥 Видео профиля' : '🎥 Profil videosi'}</div>
-            <video src="${u.video_url}" controls playsinline onloadedmetadata="this.muted=false;this.volume=1;" onplay="this.muted=false;this.volume=1;" class="w-full rounded-2xl max-h-[320px] bg-black"></video>
+            <video src="${u.video_url}" controls playsinline preload="metadata"
+              onclick="forceVideoUnmute(this)"
+              onloadedmetadata="forceVideoUnmute(this)"
+              onloadeddata="forceVideoUnmute(this)"
+              onplay="forceVideoUnmute(this)"
+              onplaying="forceVideoUnmute(this)"
+              class="w-full rounded-2xl max-h-[320px] bg-black"></video>
           </div>
         ` : ''}
 
