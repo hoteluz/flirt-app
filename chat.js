@@ -4,6 +4,7 @@ let isRecordingVoice = false;
 
 // --- 1. LAYK BO'LIMI (TZ 10-band) ---
 async function renderLikesTab() {
+  const isRu = APP_STATE.lang === 'ru';
   const listEl = document.getElementById('likes-list');
   const countEl = document.getElementById('likes-count-pill');
   listEl.innerHTML = `<div class="bg-white rounded-2xl p-6 text-center text-slate-400 border border-[#dbece4]">${t('loading')}</div>`;
@@ -19,7 +20,7 @@ async function renderLikesTab() {
   countEl.textContent = items.length;
 
   if (!items.length) {
-    listEl.innerHTML = `<div class="bg-white rounded-2xl p-6 text-center text-slate-500 border border-[#dbece4] text-sm">Hozircha sizga hech kim layk bosmadi.</div>`;
+    listEl.innerHTML = `<div class="bg-white rounded-2xl p-6 text-center text-slate-500 border border-[#dbece4] text-sm">${isRu ? 'Пока никто не поставил вам лайк.' : 'Hozircha sizga hech kim layk bosmadi.'}</div>`;
     return;
   }
 
@@ -32,7 +33,9 @@ async function renderLikesTab() {
     const u = userMap.get(item.swiper_id);
     if (!u) return '';
     const photo = u.photos?.[0] || 'https://placehold.co/200x200';
-    const badge = item.action === 'superlike' ? '⭐ SUPER LAYK' : '❤️ LAYK';
+    const badge = item.action === 'superlike'
+      ? (isRu ? '⭐ СУПЕР ЛАЙК' : '⭐ SUPER LAYK')
+      : (isRu ? '❤️ ЛАЙК' : '❤️ LAYK');
 
     if (!prem) {
       return `
@@ -42,8 +45,8 @@ async function renderLikesTab() {
           </div>
           <div class="flex-1 min-w-0">
             <div class="font-bold text-sm text-slate-800">****, ${u.age} · <span class="text-rose-500 text-xs">${badge}</span></div>
-            <p class="text-[11px] text-slate-500 mt-0.5">Kim ekanligini ko'rish va yozish uchun Premium oling</p>
-            <button onclick="switchTab('premium')" class="mt-2 px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs">👑 Premium bilan ochish</button>
+            <p class="text-[11px] text-slate-500 mt-0.5">${isRu ? 'Оформите Premium, чтобы увидеть и написать' : "Kim ekanligini ko'rish va yozish uchun Premium oling"}</p>
+            <button onclick="switchTab('premium')" class="mt-2 px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs">${isRu ? '👑 Открыть с Premium' : '👑 Premium bilan ochish'}</button>
           </div>
         </div>
       `;
@@ -56,8 +59,8 @@ async function renderLikesTab() {
           <div class="font-bold text-sm text-slate-900 truncate">${u.first_name}, ${u.age}</div>
           <div class="text-[11px] text-rose-500 font-bold">${badge}</div>
           <div class="flex gap-2 mt-2">
-            <button onclick="openUserProfileModal('${u.id}')" class="px-3 py-1.5 rounded-xl bg-[#effaf5] border border-[#dbece4] text-xs font-bold text-slate-700">👤 Profil</button>
-            <button onclick='openChatWithId("${u.id}")' class="px-3 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-bold">💬 Xabar</button>
+            <button onclick="openUserProfileModal('${u.id}')" class="px-3 py-1.5 rounded-xl bg-[#effaf5] border border-[#dbece4] text-xs font-bold text-slate-700">${isRu ? '👤 Профиль' : '👤 Profil'}</button>
+            <button onclick='openChatWithId("${u.id}")' class="px-3 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-bold">${isRu ? '💬 Написать' : '💬 Xabar'}</button>
           </div>
         </div>
       </div>
@@ -67,6 +70,7 @@ async function renderLikesTab() {
 
 // --- 2. CHAT BO'LIMI (TZ 11-band) ---
 async function renderChatTab() {
+  const isRu = APP_STATE.lang === 'ru';
   if (APP_STATE.activeChatPartner) {
     document.getElementById('chat-list-view').classList.add('hidden');
     document.getElementById('chat-room-view').classList.remove('hidden');
@@ -95,7 +99,7 @@ async function renderChatTab() {
   (msgs || []).forEach(m => partnerIds.add(m.sender_id === myId ? m.receiver_id : m.sender_id));
 
   if (!partnerIds.size) {
-    listEl.innerHTML = `<div class="bg-white rounded-2xl p-6 text-center text-slate-500 border border-[#dbece4] text-sm">Hozircha suhbatlar yo'q. Anketalarga layk bosing!</div>`;
+    listEl.innerHTML = `<div class="bg-white rounded-2xl p-6 text-center text-slate-500 border border-[#dbece4] text-sm">${isRu ? 'Пока нет чатов. Ставьте лайки анкетам!' : "Hozircha suhbatlar yo'q. Anketalarga layk bosing!"}</div>`;
     return;
   }
 
@@ -110,10 +114,10 @@ async function renderChatTab() {
     const lastMsg = pMsgs[0];
     const unread = pMsgs.filter(m => m.sender_id === p.id && !m.is_read).length;
     totalUnread += unread;
-    const preview = !lastMsg ? 'Suhbatni boshlang' :
-      lastMsg.media_type === 'image' ? '🖼️ Rasm' :
-      lastMsg.media_type === 'video' ? '🎥 Video' :
-      lastMsg.media_type === 'voice' ? '🎙️ Ovozli xabar' : (lastMsg.text || '');
+    const preview = !lastMsg ? (isRu ? 'Начните общение' : 'Suhbatni boshlang') :
+      lastMsg.media_type === 'image' ? (isRu ? '🖼️ Фото' : '🖼️ Rasm') :
+      lastMsg.media_type === 'video' ? (isRu ? '🎥 Видео' : '🎥 Video') :
+      lastMsg.media_type === 'voice' ? (isRu ? '🎙️ Голосовое' : '🎙️ Ovozli xabar') : (lastMsg.text || '');
 
     return `
       <div onclick='openChatWithId("${p.id}")' class="bg-white rounded-2xl p-3 border border-[#dbece4] flex items-center gap-3 cursor-pointer active:scale-[0.99] transition">
@@ -169,6 +173,7 @@ function openChatPartnerProfile() {
 }
 
 async function loadChatMessages() {
+  const isRu = APP_STATE.lang === 'ru';
   const partner = APP_STATE.activeChatPartner;
   if (!partner) return;
   const myId = APP_STATE.profile.id;
@@ -186,7 +191,7 @@ async function loadChatMessages() {
   );
 
   if (!msgs.length) {
-    box.innerHTML = `<div class="text-center text-xs text-slate-400 py-10">Suhbatni birinchi bo'lib boshlang.</div>`;
+    box.innerHTML = `<div class="text-center text-xs text-slate-400 py-10">${isRu ? 'Начните общение первым.' : "Suhbatni birinchi bo'lib boshlang."}</div>`;
     return;
   }
 
@@ -211,7 +216,7 @@ async function loadChatMessages() {
         </div>
         <div class="flex items-center gap-2 mt-0.5 px-1 text-[10px] text-slate-400">
           <span>${time} ${mine ? (m.is_read ? '✓✓' : '✓') : ''}</span>
-          <button onclick="deleteChatMessage('${m.id}', ${mine})" class="hover:text-rose-500">🗑 O'chirish</button>
+          <button onclick="deleteChatMessage('${m.id}', ${mine})" class="hover:text-rose-500">${isRu ? '🗑 Удалить' : "🗑 O'chirish"}</button>
         </div>
       </div>
     `;
@@ -248,6 +253,7 @@ function insertQuickEmoji() {
 }
 
 async function sendChatMedia(input, type) {
+  const isRu = APP_STATE.lang === 'ru';
   const file = input.files?.[0];
   if (!file || !APP_STATE.activeChatPartner) return;
   document.getElementById('chat-media-menu').classList.add('hidden');
@@ -258,7 +264,7 @@ async function sendChatMedia(input, type) {
     v.onloadedmetadata = async () => {
       URL.revokeObjectURL(v.src);
       if (v.duration > 11) {
-        alert('Chatda video 10 soniyadan oshmasligi kerak!');
+        alert(isRu ? 'Видео в чате не должно превышать 10 секунд!' : 'Chatda video 10 soniyadan oshmasligi kerak!');
         return;
       }
       const url = await uploadMediaFile(file, 'chat_videos');
@@ -285,6 +291,7 @@ async function sendChatMedia(input, type) {
 }
 
 async function toggleVoiceRecord() {
+  const isRu = APP_STATE.lang === 'ru';
   const btn = document.getElementById('btn-voice-rec');
   if (!isRecordingVoice) {
     try {
@@ -307,10 +314,10 @@ async function toggleVoiceRecord() {
       };
       mediaRecorder.start();
       isRecordingVoice = true;
-      btn.textContent = '⏹️ To‘xtatish';
+      btn.textContent = isRu ? '⏹️ Стоп' : '⏹️ To‘xtatish';
       btn.classList.add('bg-rose-100', 'text-rose-700');
     } catch (e) {
-      alert('Mikrofonga ruxsat berilmadi.');
+      alert(isRu ? 'Нет доступа к микрофону.' : 'Mikrofonga ruxsat berilmadi.');
     }
   } else {
     mediaRecorder.stop();
@@ -327,8 +334,12 @@ async function deleteChatMessage(msgId, mine) {
 }
 
 async function blockChatPartner() {
+  const isRu = APP_STATE.lang === 'ru';
   if (!APP_STATE.activeChatPartner) return;
-  if (!confirm(`${APP_STATE.activeChatPartner.first_name} ni bloklaysizmi?`)) return;
+  const msg = isRu
+    ? `Заблокировать ${APP_STATE.activeChatPartner.first_name}?`
+    : `${APP_STATE.activeChatPartner.first_name} ni bloklaysizmi?`;
+  if (!confirm(msg)) return;
   await sb.from('blocks').upsert({
     blocker_id: APP_STATE.profile.id,
     blocked_id: APP_STATE.activeChatPartner.id,
@@ -371,6 +382,8 @@ async function refreshNotificationBadges() {
 }
 
 async function openNotifications() {
+  const isRu = APP_STATE.lang === 'ru';
+  const title = isRu ? '🔔 Уведомления' : '🔔 Bildirishnomalar';
   const myId = APP_STATE.profile.id;
   const { data: unread } = await sb
     .from('messages')
@@ -390,7 +403,7 @@ async function openNotifications() {
 
   const ids = Array.from(new Set([...(unread || []).map(x => x.sender_id), ...(likes || []).map(x => x.swiper_id)]));
   if (!ids.length) {
-    openGenericModal('🔔 Bildirishnomalar', '<p class="text-slate-500 text-center py-6">Yangi bildirishnomalar yo‘q.</p>');
+    openGenericModal(title, `<p class="text-slate-500 text-center py-6">${isRu ? 'Новых уведомлений нет.' : 'Yangi bildirishnomalar yo‘q.'}</p>`);
     return;
   }
 
@@ -406,9 +419,9 @@ async function openNotifications() {
       <div class="p-3 rounded-2xl bg-[#effaf5] border border-[#dbece4] flex items-center justify-between gap-2">
         <div class="flex items-center gap-2.5 min-w-0">
           <img src="${u.photos?.[0] || ''}" class="w-10 h-10 rounded-full object-cover" />
-          <div class="min-w-0"><div class="font-bold text-xs truncate">💬 ${u.first_name}</div><div class="text-[11px] text-slate-600 truncate">${escapeHtml(m.text || 'Media xabar')}</div></div>
+          <div class="min-w-0"><div class="font-bold text-xs truncate">💬 ${u.first_name}</div><div class="text-[11px] text-slate-600 truncate">${escapeHtml(m.text || (isRu ? 'Медиасообщение' : 'Media xabar'))}</div></div>
         </div>
-        <button onclick='closeGenericModal(); openChatWithId("${u.id}")' class="px-3 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-bold shrink-0">Ochish</button>
+        <button onclick='closeGenericModal(); openChatWithId("${u.id}")' class="px-3 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-bold shrink-0">${isRu ? 'Открыть' : 'Ochish'}</button>
       </div>
     `;
   });
@@ -420,46 +433,47 @@ async function openNotifications() {
       <div class="p-3 rounded-2xl bg-rose-50/60 border border-rose-200 flex items-center justify-between gap-2">
         <div class="flex items-center gap-2.5 min-w-0">
           <img src="${u.photos?.[0] || ''}" class="w-10 h-10 rounded-full object-cover ${prem ? '' : 'blur-lock'}" />
-          <div class="min-w-0"><div class="font-bold text-xs truncate">❤️ ${prem ? u.first_name : '****'}</div><div class="text-[11px] text-rose-600">${l.action === 'superlike' ? 'Super layk bosdi' : 'Layk bosdi'}</div></div>
+          <div class="min-w-0"><div class="font-bold text-xs truncate">❤️ ${prem ? u.first_name : '****'}</div><div class="text-[11px] text-rose-600">${l.action === 'superlike' ? (isRu ? 'Поставил(а) супер лайк' : 'Super layk bosdi') : (isRu ? 'Поставил(а) лайк' : 'Layk bosdi')}</div></div>
         </div>
-        <button onclick="closeGenericModal(); switchTab('likes')" class="px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-600 text-xs font-bold shrink-0">Ko'rish</button>
+        <button onclick="closeGenericModal(); switchTab('likes')" class="px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-600 text-xs font-bold shrink-0">${isRu ? 'Смотреть' : "Ko'rish"}</button>
       </div>
     `;
   });
 
-  openGenericModal('🔔 Bildirishnomalar', html);
+  openGenericModal(title, html);
 }
 
 // --- 4. PROFIL TO'LIQ KO'RISH MODALI ---
 async function openUserProfileModal(userId) {
+  const isRu = APP_STATE.lang === 'ru';
   const { data: u } = await sb.from('profiles').select('*').eq('id', userId).maybeSingle();
   if (!u) return;
   const photos = u.photos || [];
   const html = `
     <div class="space-y-3">
       <div class="grid grid-cols-3 gap-2">
-        ${photos.map((p, i) => `<img src="${p}" onclick="openLightbox(${JSON.stringify(photos).replace(/"/g, '&quot;')}, ${i})" class="aspect-square rounded-2xl object-cover cursor-pointer ${u.is_private ? 'no-save' : ''}" oncontextmenu="return ${!u.is_private}" />`).join('')}
+        ${photos.map((p, i) => `<img src="${p}" onclick="openLightbox(${JSON.stringify(photos).replace(/"/g, '&quot;')}, ${i})" class="aspect-square rounded-2xl object-cover cursor-pointer no-save" oncontextmenu="return false" />`).join('')}
       </div>
       <div>
         <div class="text-lg font-extrabold">${u.first_name} ${u.last_name || ''}, ${u.age} ${isUserPremium(u) ? '<span class="px-2 py-0.5 rounded bg-amber-400 text-[10px]">PREMIUM</span>' : ''}</div>
         <div class="text-xs text-teal-600 font-semibold">● ${formatTimeAgo(u.last_seen_at)}</div>
       </div>
       <div class="bg-[#effaf5] rounded-2xl p-3 text-xs space-y-1.5 border border-[#dbece4]">
-        <div><b>Hozir yashaydi:</b> ${u.current_location}</div>
-        <div><b>Tug'ilgan joyi:</b> ${u.birth_region}, ${u.birth_city}</div>
-        <div><b>Jinsi:</b> ${u.gender === 'male' ? t('male') : t('female')} · <b>Holati:</b> ${u.marital_status === 'single' ? t('single') : t('married')}</div>
-        <div><b>Oldin oila qurganmi:</b> ${u.previously_married ? t('yes') : t('no')} · <b>Millati:</b> ${u.nationality || '-'}</div>
-        <div><b>Ma'lumoti:</b> ${u.education || '-'} · <b>Ish joyi:</b> ${u.workplace || '-'}</div>
-        <div><b>Bo'yi:</b> ${u.height_cm || '-'} sm · <b>Vazni:</b> ${u.weight_kg || '-'} kg</div>
+        <div><b>${isRu ? 'Сейчас проживает:' : 'Hozir yashaydi:'}</b> ${u.current_location}</div>
+        <div><b>${isRu ? 'Место рождения:' : "Tug'ilgan joyi:"}</b> ${u.birth_region}, ${u.birth_city}</div>
+        <div><b>${isRu ? 'Пол:' : 'Jinsi:'}</b> ${u.gender === 'male' ? t('male') : t('female')} · <b>${isRu ? 'Статус:' : 'Holati:'}</b> ${u.marital_status === 'single' ? t('single') : t('married')}</div>
+        <div><b>${isRu ? 'Был(а) в браке:' : 'Oldin oila qurganmi:'}</b> ${u.previously_married ? t('yes') : t('no')} · <b>${isRu ? 'Национальность:' : 'Millati:'}</b> ${u.nationality || '-'}</div>
+        <div><b>${isRu ? 'Образование:' : "Ma'lumoti:"}</b> ${u.education || '-'} · <b>${isRu ? 'Работа:' : 'Ish joyi:'}</b> ${u.workplace || '-'}</div>
+        <div><b>${isRu ? 'Рост:' : "Bo'yi:"}</b> ${u.height_cm || '-'} ${isRu ? 'см' : 'sm'} · <b>${isRu ? 'Вес:' : 'Vazni:'}</b> ${u.weight_kg || '-'} ${isRu ? 'кг' : 'kg'}</div>
       </div>
       <div class="flex flex-wrap gap-1.5">
         ${(u.goals || []).map(g => `<span class="px-2.5 py-1 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 text-xs font-semibold">${t('goal_' + g)}</span>`).join('')}
       </div>
       ${u.bio ? `<p class="text-xs text-slate-700">${u.bio}</p>` : ''}
-      <button onclick='closeGenericModal(); openChatWithId("${u.id}")' class="w-full py-3 rounded-2xl bg-teal-600 text-white font-bold text-sm">💬 Xabar yozish</button>
+      <button onclick='closeGenericModal(); openChatWithId("${u.id}")' class="w-full py-3 rounded-2xl bg-teal-600 text-white font-bold text-sm">${isRu ? '💬 Написать сообщение' : '💬 Xabar yozish'}</button>
     </div>
   `;
-  openGenericModal('Foydalanuvchi profili', html);
+  openGenericModal(isRu ? 'Профиль пользователя' : 'Foydalanuvchi profili', html);
 }
 
 function escapeHtml(str) {
