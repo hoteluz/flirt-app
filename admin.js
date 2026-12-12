@@ -10,6 +10,7 @@ let ADMIN_CACHE = {
   feedbacks: [],
   adminMessages: [],
   reports: [],
+  userBlocks: [],
   filter: 'all',
   query: '',
   section: 'users',
@@ -195,12 +196,13 @@ window.loadAdminDashboardData = async function (forceToast) {
   }
 
   try {
-    const [usersRes, payRes, fbRes, adminMsgRes, repRes, settingsRes] = await Promise.allSettled([
+    const [usersRes, payRes, fbRes, adminMsgRes, repRes, blocksRes, settingsRes] = await Promise.allSettled([
       sb.from('profiles').select('*').order('created_at', { ascending: false }).limit(300),
       sb.from('payments').select('*').order('created_at', { ascending: false }).limit(300),
       sb.from('feedbacks').select('*').order('created_at', { ascending: false }).limit(100),
       sb.from('admin_messages').select('*').order('created_at', { ascending: false }).limit(100),
       sb.from('reports').select('*').order('created_at', { ascending: false }).limit(100),
+      sb.from('blocks').select('*').limit(200),
       sb.from('app_settings').select('*').limit(1).maybeSingle()
     ]);
 
@@ -214,6 +216,8 @@ window.loadAdminDashboardData = async function (forceToast) {
       adminMsgRes.status === 'fulfilled' && Array.isArray(adminMsgRes.value.data) ? adminMsgRes.value.data : [];
     ADMIN_CACHE.reports =
       repRes.status === 'fulfilled' && Array.isArray(repRes.value.data) ? repRes.value.data : [];
+    ADMIN_CACHE.userBlocks =
+      blocksRes.status === 'fulfilled' && Array.isArray(blocksRes.value.data) ? blocksRes.value.data : [];
 
     if (settingsRes.status === 'fulfilled' && settingsRes.value.data && typeof APP_STATE !== 'undefined') {
       APP_STATE.settings = { ...(APP_STATE.settings || {}), ...settingsRes.value.data };
@@ -414,7 +418,8 @@ function renderAdminSectionContent() {
   if (ADMIN_CACHE.section === 'users') {
     const f = ADMIN_CACHE.filter;
     const premCount = ADMIN_CACHE.users.filter(isAdminUserPremium).length;
-    const blockedCount = ADMIN_CACHE.users.filter(u => !!u.is_blocked).length;
+    const adminBlockedCount = ADMIN_CACHE.users.filter(u => !!u.is_blocked).length;
+    const blockedCount = adminBlockedCount + ADMIN_CACHE.userBlocks.length;
     const onlineCount = ADMIN_CACHE.users.filter(isAdminUserOnline).length;
 
     box.innerHTML = `
@@ -571,24 +576,40 @@ function renderAdminSectionContent() {
           const target = ADMIN_CACHE.users.find(u => u.id === rep.reported_id);
           const reporter = ADMIN_CACHE.users.find(u => u.id === rep.reporter_id);
           const photo = target?.photos?.[0] || 'https://placehold.co/100';
+          const dateStr = rep.created_at ? new Date(rep.created_at).toLocaleString() : '';
+
           return `
-            <div class="bg-white rounded-2xl p-3.5 border border-rose-200 space-y-2">
-              <div class="flex items-center gap-2.5">
-                <img src="${photo}" onerror="this.src='https://placehold.co/100'" class="w-10 h-10 rounded-full object-cover border border-rose-200" />
-                <div>
-                  <div class="text-xs font-extrabold text-rose-700">🚨 ${target ? `${target.first_name}, ${target.age}` : (rep.reported_id || 'User')}</div>
-                  <div class="text-[11px] text-slate-500">${isRu ? 'От:' : 'Kimdan:'} ${reporter ? reporter.first_name : (rep.reporter_id || '-')}</div>
+            <div class="bg-white rounded-2xl p-3.5 border border-rose-200 space-y-2.5 shadow-sm">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5">
+                  <img src="${photo}" onerror="this.src='https://placehold.co/100'" class="w-11 h-11 rounded-full object-cover border border-rose-200" />
+                  <div>
+                    <div class="text-xs font-extrabold text-rose-700">🚨 ${target ? `${target.first_name}, ${target.age}` : (rep.reported_id || 'User')}</div>
+                    <div class="text-[11px] text-slate-500">${isRu ? 'От:' : 'Kimdan:'} ${reporter ? reporter.first_name : (rep.reporter_id || '-')}</div>
+                    <div class="text-[10px] text-slate-400">${dateStr}</div>
+                  </div>
                 </div>
               </div>
-              <p class="text-sm text-slate-800">${rep.reason || rep.message || ''}</p>
-              ${target ? `
-                <div class="flex gap-2">
-                  <button onclick="openUserProfileModal('${target.id}')" class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">👁️ ${isRu ? 'Анкета' : 'Anketa'}</button>
-                  <button onclick="adminToggleBlock('${target.id}', ${!!target.is_blocked})" class="px-3 py-1.5 rounded-xl ${target.is_blocked ? 'bg-emerald-600' : 'bg-rose-600'} text-white text-xs font-bold">
-                    ${target.is_blocked ? (isRu ? '✅ Разблокировать' : '✅ Blokdan chiqarish') : (isRu ? '🚫 Заблокировать' : '🚫 Bloklash')}
-                  </button>
-                </div>
-              ` : ''}
+
+              <p class="text-sm text-slate-800 bg-rose-50/60 rounded-xl p-2.5">${rep.reason || rep.message || ''}</p>
+
+              <div class="grid grid-cols-2 gap-2">
+                ${
+                  rep.reporter_id && rep.reported_id
+                    ? `<button onclick="openAdminReportChat('${rep.reporter_id}', '${rep.reported_id}')" class="col-span-2 py-2 rounded-xl bg-teal-600 text-white text-xs font-extrabold">
+                        💬 ${isRu ? 'Посмотреть переписку' : "Chat tarixini ko'rish"}
+                      </button>`
+                    : ''
+                }
+                ${
+                  target
+                    ? `<button onclick="openUserProfileModal('${target.id}')" class="py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">👁️ ${isRu ? 'Анкета' : 'Anketa'}</button>
+                       <button onclick="adminToggleBlock('${target.id}', ${!!target.is_blocked})" class="py-2 rounded-xl ${target.is_blocked ? 'bg-emerald-600' : 'bg-rose-600'} text-white text-xs font-bold">
+                         ${target.is_blocked ? (isRu ? '✅ Разблокировать' : '✅ Blokdan chiqarish') : (isRu ? '🚫 Заблокировать' : '🚫 Bloklash')}
+                       </button>`
+                    : ''
+                }
+              </div>
             </div>
           `;
         }).join('')}
@@ -616,55 +637,170 @@ function renderAdminUsersList() {
     return true;
   });
 
-  if (!filtered.length) {
-    listEl.innerHTML = `<div class="bg-white rounded-2xl p-6 border border-[#dbece4] text-center text-sm text-slate-400">${isRu ? 'Ничего не найдено.' : 'Hech narsa topilmadi.'}</div>`;
+  let html = '';
+
+  if (filtered.length) {
+    html += filtered.map(u => {
+      const photo = u.photos?.[0] || 'https://placehold.co/100';
+      const prem = isAdminUserPremium(u);
+      const online = isAdminUserOnline(u);
+      const blocked = !!u.is_blocked;
+      const regDate = u.created_at ? new Date(u.created_at).toLocaleDateString() : '';
+
+      return `
+        <div class="bg-white rounded-2xl p-3 border ${blocked ? 'border-rose-300 bg-rose-50/40' : 'border-[#dbece4]'} shadow-sm space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0 cursor-pointer" onclick="openUserProfileModal('${u.id}')">
+              <div class="relative shrink-0">
+                <img src="${photo}" onerror="this.src='https://placehold.co/100'" class="w-14 h-14 rounded-2xl object-cover border border-[#dbece4]" />
+                ${online ? `<span class="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white"></span>` : ''}
+              </div>
+              <div class="min-w-0">
+                <div class="font-extrabold text-sm text-slate-900 truncate">
+                  ${u.first_name || 'User'}, ${u.age || ''} ${prem ? '👑' : ''} ${blocked ? '🚫' : ''}
+                </div>
+                <div class="text-[11px] text-slate-500 truncate">📍 ${u.birth_region || '-'}</div>
+                <div class="text-[10px] text-slate-400">TG: ${u.telegram_id || '-'} ${regDate ? `· ${regDate}` : ''}</div>
+              </div>
+            </div>
+          </div>
+
+          ${blocked ? `
+            <button onclick="adminToggleBlock('${u.id}', true)" class="w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">
+              ✅ ${isRu ? 'Разблокировать' : 'Blokdan chiqarish'}
+            </button>
+          ` : ''}
+
+          <div class="grid grid-cols-5 gap-1.5 pt-1 border-t border-slate-100">
+            <button onclick="openUserProfileModal('${u.id}')" class="py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">👁️ ${isRu ? 'Проф.' : 'Profil'}</button>
+            <button onclick="openChatWithId('${u.id}')" class="py-1.5 rounded-xl bg-teal-50 text-teal-700 text-xs font-bold">💬 ${isRu ? 'Чат' : 'Xabar'}</button>
+            <button onclick="adminTogglePremium('${u.id}', ${prem})" class="py-1.5 rounded-xl ${prem ? 'bg-amber-400 text-slate-950' : 'bg-amber-50 text-amber-700'} text-xs font-bold">👑</button>
+            <button onclick="adminToggleBlock('${u.id}', ${blocked})" class="py-1.5 rounded-xl ${blocked ? 'bg-emerald-600 text-white' : 'bg-rose-50 text-rose-600'} text-xs font-bold">
+              ${blocked ? '✅' : '🚫'}
+            </button>
+            <button onclick="adminDeleteUser('${u.id}')" class="py-1.5 rounded-xl bg-rose-100 text-rose-700 text-xs font-bold">🗑</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  // Foydalanuvchilar o'rtasidagi bloklar (blocks jadvali)
+  if (f === 'blocked' && ADMIN_CACHE.userBlocks.length) {
+    html += `
+      <div class="pt-2 space-y-2">
+        <div class="text-xs font-extrabold text-slate-600 px-1">
+          🔒 ${isRu ? 'Взаимные блокировки пользователей' : "Foydalanuvchilar o'rtasidagi bloklar"}
+        </div>
+        ${ADMIN_CACHE.userBlocks.map(b => {
+          const blocker = ADMIN_CACHE.users.find(u => u.id === b.blocker_id);
+          const blockedU = ADMIN_CACHE.users.find(u => u.id === b.blocked_id);
+          return `
+            <div class="bg-white rounded-2xl p-3 border border-rose-200 flex items-center justify-between gap-2">
+              <div class="text-xs min-w-0">
+                <div class="font-bold text-slate-800 truncate">${blocker ? blocker.first_name : b.blocker_id} → ${blockedU ? blockedU.first_name : b.blocked_id}</div>
+              </div>
+              <button onclick="adminRemoveUserBlock('${b.blocker_id}', '${b.blocked_id}')" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold shrink-0">
+                ✅ ${isRu ? 'Разблокировать' : 'Blokdan chiqarish'}
+              </button>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  if (!html) {
+    html = `<div class="bg-white rounded-2xl p-6 border border-[#dbece4] text-center text-sm text-slate-400">${isRu ? 'Ничего не найдено.' : 'Hech narsa topilmadi.'}</div>`;
+  }
+
+  listEl.innerHTML = html;
+}
+
+window.openAdminReportChat = async function (user1Id, user2Id) {
+  if (typeof sb === 'undefined') return;
+  const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
+  const u1 = ADMIN_CACHE.users.find(u => u.id === user1Id);
+  const u2 = ADMIN_CACHE.users.find(u => u.id === user2Id);
+
+  const old = document.getElementById('flirt-admin-chat-modal');
+  if (old) old.remove();
+
+  const modal = document.createElement('div');
+  modal.id = 'flirt-admin-chat-modal';
+  modal.className = 'fixed inset-0 z-[99999] bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4';
+  modal.innerHTML = `
+    <div class="bg-[#effaf5] w-full max-w-md h-[85vh] rounded-t-3xl sm:rounded-3xl flex flex-col overflow-hidden shadow-2xl">
+      <div class="bg-white px-4 py-3 border-b border-[#dbece4] flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="text-xs font-extrabold text-teal-800 truncate">
+            💬 ${u1 ? u1.first_name : 'User 1'} ↔ ${u2 ? u2.first_name : 'User 2'}
+          </div>
+          <div class="text-[10px] text-slate-400">${isRu ? 'История переписки (жалоба)' : 'Shikoyat bo‘yicha chat tarixi'}</div>
+        </div>
+        <button onclick="document.getElementById('flirt-admin-chat-modal')?.remove()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-700 font-bold">✕</button>
+      </div>
+      <div id="admin-report-chat-body" class="flex-1 overflow-y-auto p-3 space-y-2">
+        <div class="text-center text-xs text-slate-500 py-8">${isRu ? 'Загрузка сообщений...' : 'Xabarlar yuklanmoqda...'}</div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  const bodyEl = document.getElementById('admin-report-chat-body');
+  const { data: msgs, error } = await sb
+    .from('messages')
+    .select('*')
+    .or(`and(sender_id.eq.${user1Id},receiver_id.eq.${user2Id}),and(sender_id.eq.${user2Id},receiver_id.eq.${user1Id})`)
+    .order('created_at', { ascending: true })
+    .limit(200);
+
+  if (error) {
+    bodyEl.innerHTML = `<div class="text-center text-xs text-rose-600 py-8">${error.message}</div>`;
     return;
   }
 
-  listEl.innerHTML = filtered.map(u => {
-    const photo = u.photos?.[0] || 'https://placehold.co/100';
-    const prem = isAdminUserPremium(u);
-    const online = isAdminUserOnline(u);
-    const blocked = !!u.is_blocked;
-    const regDate = u.created_at ? new Date(u.created_at).toLocaleDateString() : '';
+  if (!msgs || !msgs.length) {
+    bodyEl.innerHTML = `<div class="text-center text-xs text-slate-500 py-8">${isRu ? 'Сообщений не найдено.' : 'Xabarlar topilmadi.'}</div>`;
+    return;
+  }
 
-    return `
-      <div class="bg-white rounded-2xl p-3 border ${blocked ? 'border-rose-300 bg-rose-50/40' : 'border-[#dbece4]'} shadow-sm space-y-2.5">
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2.5 min-w-0 cursor-pointer" onclick="openUserProfileModal('${u.id}')">
-            <div class="relative shrink-0">
-              <img src="${photo}" onerror="this.src='https://placehold.co/100'" class="w-14 h-14 rounded-2xl object-cover border border-[#dbece4]" />
-              ${online ? `<span class="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white"></span>` : ''}
-            </div>
-            <div class="min-w-0">
-              <div class="font-extrabold text-sm text-slate-900 truncate">
-                ${u.first_name || 'User'}, ${u.age || ''} ${prem ? '👑' : ''} ${blocked ? '🚫' : ''}
-              </div>
-              <div class="text-[11px] text-slate-500 truncate">📍 ${u.birth_region || '-'}</div>
-              <div class="text-[10px] text-slate-400">TG: ${u.telegram_id || '-'} ${regDate ? `· ${regDate}` : ''}</div>
-            </div>
+  bodyEl.innerHTML = msgs
+    .map(m => {
+      const isTarget = m.sender_id === user2Id;
+      const senderName = isTarget ? (u2?.first_name || 'Reported') : (u1?.first_name || 'Reporter');
+      const txt = m.text || m.content || m.message || '';
+      const media = m.media_url || m.image_url || m.video_url || m.audio_url || '';
+      const timeStr = m.created_at ? new Date(m.created_at).toLocaleString() : '';
+
+      return `
+        <div class="flex flex-col ${isTarget ? 'items-start' : 'items-end'}">
+          <div class="max-w-[82%] rounded-2xl p-2.5 text-xs shadow-sm ${
+            isTarget ? 'bg-white border border-rose-200 text-slate-800' : 'bg-teal-600 text-white'
+          }">
+            <div class="text-[10px] font-extrabold opacity-75 mb-1">${senderName} ${isTarget ? '🚨' : ''}</div>
+            ${media ? `<a href="${media}" target="_blank" class="underline block mb-1 break-all">📎 Media fayl</a>` : ''}
+            ${txt ? `<div class="whitespace-pre-wrap">${txt}</div>` : ''}
+            <div class="text-[9px] opacity-60 mt-1 text-right">${timeStr}</div>
           </div>
         </div>
+      `;
+    })
+    .join('');
+};
 
-        ${blocked ? `
-          <button onclick="adminToggleBlock('${u.id}', true)" class="w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">
-            ✅ ${isRu ? 'Разблокировать' : 'Blokdan chiqarish'}
-          </button>
-        ` : ''}
-
-        <div class="grid grid-cols-5 gap-1.5 pt-1 border-t border-slate-100">
-          <button onclick="openUserProfileModal('${u.id}')" class="py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">👁️ ${isRu ? 'Проф.' : 'Profil'}</button>
-          <button onclick="openChatWithId('${u.id}')" class="py-1.5 rounded-xl bg-teal-50 text-teal-700 text-xs font-bold">💬 ${isRu ? 'Чат' : 'Xabar'}</button>
-          <button onclick="adminTogglePremium('${u.id}', ${prem})" class="py-1.5 rounded-xl ${prem ? 'bg-amber-400 text-slate-950' : 'bg-amber-50 text-amber-700'} text-xs font-bold">👑</button>
-          <button onclick="adminToggleBlock('${u.id}', ${blocked})" class="py-1.5 rounded-xl ${blocked ? 'bg-emerald-600 text-white' : 'bg-rose-50 text-rose-600'} text-xs font-bold">
-            ${blocked ? '✅' : '🚫'}
-          </button>
-          <button onclick="adminDeleteUser('${u.id}')" class="py-1.5 rounded-xl bg-rose-100 text-rose-700 text-xs font-bold">🗑</button>
-        </div>
-      </div>
-    `;
-  }).join('');
-}
+window.adminRemoveUserBlock = async function (blockerId, blockedId) {
+  if (typeof sb === 'undefined') return;
+  const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
+  const { error } = await sb.from('blocks').delete().eq('blocker_id', blockerId).eq('blocked_id', blockedId);
+  if (!error) {
+    ADMIN_CACHE.userBlocks = ADMIN_CACHE.userBlocks.filter(
+      b => !(b.blocker_id === blockerId && b.blocked_id === blockedId)
+    );
+    renderAdminDashboardBody();
+    adminToast(isRu ? 'Разблокировано ✓' : 'Blokdan chiqarildi ✓');
+  }
+};
 
 async function updateAppSettingsRow(payload) {
   if (typeof sb === 'undefined') return false;
