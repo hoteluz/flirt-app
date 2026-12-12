@@ -4,6 +4,7 @@
 
 const ADMIN_TELEGRAM_IDS = ['8495733514'];
 const ADMIN_REPLY_PREFIX = '__ADMIN_REPLY__:';
+const ADMIN_INBOX_SEEN_KEY = 'flirt_admin_inbox_seen_ts';
 
 let ADMIN_CACHE = {
   users: [],
@@ -43,11 +44,31 @@ function getSettingKey(regex, fallback, excludeRegex) {
   );
 }
 
-function getUserInboxCount() {
-  const userMsgs = ADMIN_CACHE.adminMessages.filter(
-    m => !String(m.message || '').startsWith(ADMIN_REPLY_PREFIX)
-  );
-  return userMsgs.length + ADMIN_CACHE.feedbacks.length;
+function getAllInboxItems() {
+  return [
+    ...ADMIN_CACHE.adminMessages.map(m => ({ ...m, _src: 'admin_messages' })),
+    ...ADMIN_CACHE.feedbacks.map(f => ({ ...f, _src: 'feedbacks' }))
+  ];
+}
+
+function getUnreadInboxCount() {
+  const seenTs = Number(localStorage.getItem(ADMIN_INBOX_SEEN_KEY) || 0);
+  return getAllInboxItems().filter(item => {
+    const raw = String(item.message || item.text || item.content || '');
+    if (raw.startsWith(ADMIN_REPLY_PREFIX)) return false;
+    const itemTs = item.created_at ? new Date(item.created_at).getTime() : 0;
+    return itemTs > seenTs;
+  }).length;
+}
+
+function markInboxAsSeen() {
+  let maxTs = Date.now();
+  getAllInboxItems().forEach(item => {
+    const t = item.created_at ? new Date(item.created_at).getTime() : 0;
+    if (t > maxTs) maxTs = t;
+  });
+  localStorage.setItem(ADMIN_INBOX_SEEN_KEY, String(maxTs));
+  syncAdminNavTab();
 }
 
 // ==========================================
@@ -460,7 +481,7 @@ function syncAdminNavTab() {
 
   const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
   const labelText = isRu ? 'Админ' : 'Admin';
-  const unreadInbox = getUserInboxCount();
+  const unreadInbox = getUnreadInboxCount();
 
   if (
     btn.dataset.adminLabel === labelText &&
@@ -591,7 +612,11 @@ window.loadAdminDashboardData = async function (forceToast) {
       APP_STATE.settings = { ...(APP_STATE.settings || {}), ...settingsRes.value.data };
     }
 
-    syncAdminNavTab();
+    if (ADMIN_CACHE.section === 'inbox') {
+      markInboxAsSeen();
+    } else {
+      syncAdminNavTab();
+    }
     if (body) renderAdminDashboardBody();
     if (forceToast) {
       adminToast(isRu ? 'Данные обновлены ✓' : "Ma'lumotlar yangilandi ✓");
@@ -625,6 +650,7 @@ function getPaymentTotals() {
   const todayD = now.getDate();
 
   let total = 0;
+  let yearly = 0;
   let monthly = 0;
   let daily = 0;
 
@@ -641,16 +667,19 @@ function getPaymentTotals() {
     total += amt;
     if (p.created_at) {
       const d = new Date(p.created_at);
-      if (d.getFullYear() === todayY && d.getMonth() === todayM) {
-        monthly += amt;
-        if (d.getDate() === todayD) {
-          daily += amt;
+      if (d.getFullYear() === todayY) {
+        yearly += amt;
+        if (d.getMonth() === todayM) {
+          monthly += amt;
+          if (d.getDate() === todayD) {
+            daily += amt;
+          }
         }
       }
     }
   });
 
-  return { total, monthly, daily };
+  return { total, yearly, monthly, daily };
 }
 
 function renderAdminDashboardBody() {
@@ -662,7 +691,8 @@ function renderAdminDashboardBody() {
   const totalUsers = users.length;
   const onlineCount = users.filter(isAdminUserOnline).length;
   const premCount = users.filter(isAdminUserPremium).length;
-  const inboxCount = getUserInboxCount();
+  const unreadInbox = getUnreadInboxCount();
+  const payTotals = getPaymentTotals();
 
   const s = (typeof APP_STATE !== 'undefined' && APP_STATE.settings) || {};
   const currentPrice = Number(s.premium_price_uzs || 45000);
@@ -678,15 +708,15 @@ function renderAdminDashboardBody() {
 
   body.innerHTML = `
     <div class="grid grid-cols-2 gap-2.5">
-      <div class="bg-white rounded-2xl p-3.5 border border-[#dbece4] shadow-sm">
+      <div onclick="setAdminSection('users')" class="bg-white rounded-2xl p-3.5 border border-[#dbece4] shadow-sm cursor-pointer">
         <div class="text-[11px] text-slate-500 font-semibold">${isRu ? 'Всего пользователей' : 'Umumiy foydalanuvchilar'}</div>
         <div class="text-xl font-extrabold text-slate-900 mt-0.5">${totalUsers}</div>
         <div class="text-[11px] font-bold text-emerald-600 mt-0.5">● ${isRu ? 'Онлайн:' : 'Onlayn:'} ${onlineCount}</div>
       </div>
-      <div class="bg-white rounded-2xl p-3.5 border border-[#dbece4] shadow-sm">
-        <div class="text-[11px] text-slate-500 font-semibold">${isRu ? 'Premium подписки' : 'Premium obunalar'}</div>
+      <div onclick="setAdminSection('payments')" class="bg-white rounded-2xl p-3.5 border border-[#dbece4] shadow-sm cursor-pointer">
+        <div class="text-[11px] text-slate-500 font-semibold">${isRu ? 'Premium и оплаты' : "Premium va to'lovlar"}</div>
         <div class="text-xl font-extrabold text-amber-600 mt-0.5">👑 ${premCount}</div>
-        <div class="text-[11px] font-bold text-teal-700 mt-0.5">💳 ${isRu ? 'Платежей:' : "To'lovlar:"} ${ADMIN_CACHE.payments.length}</div>
+        <div class="text-[11px] font-bold text-teal-700 mt-0.5">💳 ${payTotals.total.toLocaleString()} ${isRu ? 'сум' : "so'm"}</div>
       </div>
     </div>
 
@@ -746,7 +776,7 @@ function renderAdminDashboardBody() {
       </button>
       <button onclick="setAdminSection('inbox')" class="py-2 px-1 rounded-xl text-[11px] font-extrabold flex items-center justify-center gap-1 ${ADMIN_CACHE.section === 'inbox' ? 'bg-teal-600 text-white' : 'text-slate-600'}">
         📩 ${isRu ? 'Письма' : 'Xabar'}
-        ${inboxCount > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold">${inboxCount}</span>` : '(0)'}
+        ${unreadInbox > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold">${unreadInbox}</span>` : ''}
       </button>
       <button onclick="setAdminSection('reports')" class="py-2 px-1 rounded-xl text-[11px] font-extrabold ${ADMIN_CACHE.section === 'reports' ? 'bg-teal-600 text-white' : 'text-slate-600'}">
         🚨 ${isRu ? 'Жалобы' : 'Shikoyat'} (${ADMIN_CACHE.reports.length})
@@ -761,6 +791,9 @@ function renderAdminDashboardBody() {
 
 window.setAdminSection = function (sec) {
   ADMIN_CACHE.section = sec;
+  if (sec === 'inbox') {
+    markInboxAsSeen();
+  }
   renderAdminDashboardBody();
 };
 
@@ -821,21 +854,22 @@ function renderAdminSectionContent() {
 
     box.innerHTML = `
       <div class="space-y-3">
-        <div class="grid grid-cols-3 gap-2">
+        <div class="grid grid-cols-2 gap-2">
           <div class="bg-white rounded-2xl p-3 border border-[#dbece4] shadow-sm text-center">
-            <div class="text-[10px] text-slate-500 font-bold">${isRu ? 'Всего' : 'Umumiy'}</div>
-            <div class="text-xs font-extrabold text-teal-700 mt-1">${totals.total.toLocaleString()}</div>
-            <div class="text-[9px] text-slate-400">${cur}</div>
+            <div class="text-[11px] text-slate-500 font-bold">📅 ${isRu ? 'За сегодня' : 'Kunlik tushum'}</div>
+            <div class="text-sm font-extrabold text-amber-600 mt-1">${totals.daily.toLocaleString()} ${cur}</div>
           </div>
           <div class="bg-white rounded-2xl p-3 border border-[#dbece4] shadow-sm text-center">
-            <div class="text-[10px] text-slate-500 font-bold">${isRu ? 'За месяц' : 'Oylik'}</div>
-            <div class="text-xs font-extrabold text-emerald-700 mt-1">${totals.monthly.toLocaleString()}</div>
-            <div class="text-[9px] text-slate-400">${cur}</div>
+            <div class="text-[11px] text-slate-500 font-bold">🗓️ ${isRu ? 'За месяц' : 'Oylik tushum'}</div>
+            <div class="text-sm font-extrabold text-emerald-700 mt-1">${totals.monthly.toLocaleString()} ${cur}</div>
           </div>
           <div class="bg-white rounded-2xl p-3 border border-[#dbece4] shadow-sm text-center">
-            <div class="text-[10px] text-slate-500 font-bold">${isRu ? 'За сегодня' : 'Kunlik'}</div>
-            <div class="text-xs font-extrabold text-amber-600 mt-1">${totals.daily.toLocaleString()}</div>
-            <div class="text-[9px] text-slate-400">${cur}</div>
+            <div class="text-[11px] text-slate-500 font-bold">📆 ${isRu ? 'За год' : 'Yillik tushum'}</div>
+            <div class="text-sm font-extrabold text-sky-700 mt-1">${totals.yearly.toLocaleString()} ${cur}</div>
+          </div>
+          <div class="bg-white rounded-2xl p-3 border border-[#dbece4] shadow-sm text-center">
+            <div class="text-[11px] text-slate-500 font-bold">💰 ${isRu ? 'Всего' : 'Umumiy tushum'}</div>
+            <div class="text-sm font-extrabold text-teal-700 mt-1">${totals.total.toLocaleString()} ${cur}</div>
           </div>
         </div>
 
@@ -875,10 +909,9 @@ function renderAdminSectionContent() {
   }
 
   if (ADMIN_CACHE.section === 'inbox') {
-    const combined = [
-      ...ADMIN_CACHE.adminMessages.map(m => ({ ...m, _src: 'admin_messages' })),
-      ...ADMIN_CACHE.feedbacks.map(f => ({ ...f, _src: 'feedbacks' }))
-    ].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+    const combined = getAllInboxItems().sort(
+      (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)
+    );
 
     if (!combined.length) {
       box.innerHTML = `<div class="bg-white rounded-3xl p-6 border border-[#dbece4] text-center text-sm text-slate-400">${isRu ? 'Сообщений пока нет.' : "Adminga yozilgan xabarlar yo'q."}</div>`;
@@ -887,6 +920,9 @@ function renderAdminSectionContent() {
 
     box.innerHTML = `
       <div class="space-y-2.5">
+        <button onclick="adminClearAllInbox()" class="w-full py-2 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-extrabold">
+          🗑 ${isRu ? 'Очистить все сообщения' : 'Barcha xabarlarni tozalash'}
+        </button>
         ${combined.map(item => {
           const uid = item.user_id || item.sender_id;
           const author = ADMIN_CACHE.users.find(u => u.id === uid);
@@ -915,18 +951,21 @@ function renderAdminSectionContent() {
 
               <p class="text-sm text-slate-800 bg-[#effaf5] rounded-xl p-2.5 whitespace-pre-wrap">${text}</p>
 
-              ${
-                author && !isAdminReply
-                  ? `<div class="flex gap-2">
-                      <button onclick="openAdminDirectReplyModal('${author.id}')" class="flex-1 py-2 rounded-xl bg-teal-600 text-white text-xs font-extrabold">
+              <div class="flex gap-2">
+                ${
+                  author && !isAdminReply
+                    ? `<button onclick="openAdminDirectReplyModal('${author.id}')" class="flex-1 py-2 rounded-xl bg-teal-600 text-white text-xs font-extrabold">
                         💬 ${isRu ? 'Ответить' : 'Javob berish'}
                       </button>
                       <button onclick="openUserProfileModal('${author.id}')" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">
                         👁️ ${isRu ? 'Профиль' : 'Profil'}
-                      </button>
-                    </div>`
-                  : ''
-              }
+                      </button>`
+                    : '<div class="flex-1"></div>'
+                }
+                <button onclick="adminDeleteInboxItem('${item._src}', '${item.id}')" class="px-3 py-2 rounded-xl bg-rose-100 text-rose-700 text-xs font-bold">
+                  🗑
+                </button>
+              </div>
             </div>
           `;
         }).join('')}
@@ -987,6 +1026,40 @@ function renderAdminSectionContent() {
     `;
   }
 }
+
+window.adminDeleteInboxItem = async function (table, id) {
+  if (typeof sb === 'undefined') return;
+  const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
+  const { error } = await sb.from(table).delete().eq('id', id);
+  if (!error) {
+    if (table === 'admin_messages') {
+      ADMIN_CACHE.adminMessages = ADMIN_CACHE.adminMessages.filter(m => String(m.id) !== String(id));
+    } else {
+      ADMIN_CACHE.feedbacks = ADMIN_CACHE.feedbacks.filter(f => String(f.id) !== String(id));
+    }
+    syncAdminNavTab();
+    renderAdminDashboardBody();
+    adminToast(isRu ? 'Удалено ✓' : "O'chirildi ✓");
+  } else {
+    adminToast(error.message, true);
+  }
+};
+
+window.adminClearAllInbox = async function () {
+  if (typeof sb === 'undefined') return;
+  const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
+  if (!confirm(isRu ? 'Удалить все сообщения и отзывы?' : "Barcha xabarlar va fikrlarni o'chirmoqchimisiz?")) return;
+
+  await Promise.allSettled([
+    sb.from('admin_messages').delete().neq('id', '00000000-0000-0000-0000-000000000000'),
+    sb.from('feedbacks').delete().neq('id', '00000000-0000-0000-0000-000000000000')
+  ]);
+  ADMIN_CACHE.adminMessages = [];
+  ADMIN_CACHE.feedbacks = [];
+  markInboxAsSeen();
+  renderAdminDashboardBody();
+  adminToast(isRu ? 'Очищено ✓' : 'Tozalandi ✓');
+};
 
 function renderAdminUsersList() {
   const listEl = document.getElementById('admin-users-list');
