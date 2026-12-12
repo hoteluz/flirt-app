@@ -1,14 +1,348 @@
 <!doctype html>
 <html lang="uz">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>Flirt</title>
-    <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <script src="https://cdn.tailwindcss.com"></script>
-  </head>
-  <body class="bg-[#effaf5] text-slate-900 antialiased select-none">
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Flirt</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    body { background: #effaf5; color: #0f172a; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .no-save { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+    .blur-lock { filter: blur(10px); transform: scale(1.06); pointer-events: none; }
+    .hide-scroll::-webkit-scrollbar { display: none; }
+    .hide-scroll { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-[#effaf5] text-slate-900 antialiased select-none pb-20">
+
+  <!-- YUKLANISH -->
+  <div id="screen-loading" class="min-h-screen flex flex-col items-center justify-center p-6">
+    <div class="w-14 h-14 rounded-2xl bg-teal-600 text-white flex items-center justify-center text-2xl shadow-lg mb-3">🌿</div>
+    <p class="text-teal-800 font-semibold text-sm" data-i18n="loading">Yuklanmoqda...</p>
+  </div>
+
+  <!-- 1. TIL TANLASH -->
+  <div id="screen-lang" class="hidden min-h-screen flex flex-col items-center justify-center p-5">
+    <div class="w-full max-w-sm bg-white rounded-3xl p-6 shadow-sm border border-[#dbece4] text-center">
+      <div class="w-16 h-16 mx-auto rounded-2xl bg-teal-50 border border-teal-200 flex items-center justify-center text-3xl mb-4">🌿</div>
+      <h1 class="text-2xl font-bold text-slate-900 mb-1">Flirt</h1>
+      <p class="text-sm text-slate-500 mb-6">Tilni tanlang / Выберите язык</p>
+      <div class="grid grid-cols-2 gap-3">
+        <button onclick="setLanguage('uz', true)" class="py-3.5 px-4 rounded-2xl border-2 border-teal-600 bg-teal-50/70 text-teal-900 font-bold active:scale-95 transition">🇺🇿 O'zbekcha</button>
+        <button onclick="setLanguage('ru', true)" class="py-3.5 px-4 rounded-2xl border border-[#dbece4] bg-white text-slate-800 font-bold hover:border-teal-500 active:scale-95 transition">🇷🇺 Русский</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- BLOKLANGAN -->
+  <div id="screen-blocked" class="hidden min-h-screen flex items-center justify-center p-6">
+    <div class="bg-white rounded-3xl p-6 border border-rose-200 max-w-sm w-full text-center shadow-sm">
+      <div class="text-4xl mb-3">🚫</div>
+      <h2 class="text-xl font-bold text-rose-600 mb-2" data-i18n="blockedTitle">Akkauntingiz bloklangan</h2>
+      <p class="text-slate-500 text-sm mb-4" data-i18n="blockedSub">Administrator bilan bog'laning.</p>
+      <div id="blocked-admin-contact" class="text-xs text-slate-700 bg-slate-50 p-3 rounded-xl"></div>
+    </div>
+  </div>
+
+  <!-- ASOSIY ILOVA -->
+  <div id="app-shell" class="hidden min-h-screen">
+    <!-- TEPA PANEL -->
+    <header class="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-[#dbece4] px-4 h-14 flex items-center justify-between max-w-md mx-auto">
+      <div class="flex items-center gap-2 cursor-pointer" onclick="switchTab('discover')">
+        <span class="text-xl">🌿</span>
+        <span class="text-lg font-extrabold text-slate-900 tracking-tight">Flirt</span>
+      </div>
+      <div class="flex items-center gap-2.5">
+        <button onclick="openNotifications()" class="relative w-9 h-9 rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
+          <span id="notif-badge" class="hidden absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">0</span>
+        </button>
+        <div class="flex items-center bg-[#effaf5] p-1 rounded-xl border border-[#dbece4]">
+          <button id="btn-lang-uz" onclick="setLanguage('uz', false)" class="px-2.5 py-1 rounded-lg text-xs font-bold transition">UZ</button>
+          <button id="btn-lang-ru" onclick="setLanguage('ru', false)" class="px-2.5 py-1 rounded-lg text-xs font-bold transition">RU</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-md mx-auto p-3.5 space-y-3">
+
+      <!-- 1. TANISHUV (DISCOVER) -->
+      <section id="view-discover" class="hidden space-y-3">
+        <div class="bg-teal-50 border border-teal-200 text-teal-900 text-xs font-medium px-3.5 py-2 rounded-2xl flex items-center justify-between">
+          <span data-i18n="discoverBanner">O'zbekiston bo'ylab barcha anketalar (Premium tepada)</span>
+          <span id="swipe-limit-pill" class="bg-white px-2 py-0.5 rounded-lg text-[11px] font-bold text-teal-700 border border-teal-200">10/10</span>
+        </div>
+
+        <!-- FILTRLAR -->
+        <div class="bg-white rounded-2xl p-3 border border-[#dbece4] space-y-2.5">
+          <div class="grid grid-cols-2 gap-2">
+            <select id="filter-region" onchange="onFilterRegionChange()" class="w-full text-xs bg-[#effaf5] border border-[#dbece4] rounded-xl px-2.5 py-2 outline-none font-medium"></select>
+            <select id="filter-city" onchange="applyDiscoverFilters()" class="w-full text-xs bg-[#effaf5] border border-[#dbece4] rounded-xl px-2.5 py-2 outline-none font-medium"></select>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <select id="filter-gender" onchange="applyDiscoverFilters()" class="w-full text-xs bg-[#effaf5] border border-[#dbece4] rounded-xl px-2 py-2 outline-none font-medium"></select>
+            <input id="filter-age-min" type="number" min="18" max="99" value="18" onchange="applyDiscoverFilters()" placeholder="18+" class="w-full text-xs bg-[#effaf5] border border-[#dbece4] rounded-xl px-2.5 py-2 outline-none text-center" />
+            <input id="filter-age-max" type="number" min="18" max="99" value="60" onchange="applyDiscoverFilters()" placeholder="60" class="w-full text-xs bg-[#effaf5] border border-[#dbece4] rounded-xl px-2.5 py-2 outline-none text-center" />
+          </div>
+        </div>
+
+        <!-- 4 TA KATEGORIYA -->
+        <div class="grid grid-cols-4 gap-2" id="discover-categories">
+          <button onclick="toggleCategoryFilter('marriage')" data-cat="marriage" class="cat-btn bg-white border border-[#dbece4] rounded-2xl p-2 flex flex-col items-center text-center gap-1 transition">
+            <span class="text-xl">💍</span>
+            <span class="text-[10px] font-semibold leading-tight" data-i18n="goal_marriage">Oila qurish</span>
+          </button>
+          <button onclick="toggleCategoryFilter('love')" data-cat="love" class="cat-btn bg-white border border-[#dbece4] rounded-2xl p-2 flex flex-col items-center text-center gap-1 transition">
+            <span class="text-xl">💞</span>
+            <span class="text-[10px] font-semibold leading-tight" data-i18n="goal_love">Sevgisini topish</span>
+          </button>
+          <button onclick="toggleCategoryFilter('friends')" data-cat="friends" class="cat-btn bg-white border border-[#dbece4] rounded-2xl p-2 flex flex-col items-center text-center gap-1 transition">
+            <span class="text-xl">🤝</span>
+            <span class="text-[10px] font-semibold leading-tight" data-i18n="goal_friends">Do'st topish</span>
+          </button>
+          <button onclick="toggleCategoryFilter('language')" data-cat="language" class="cat-btn bg-white border border-[#dbece4] rounded-2xl p-2 flex flex-col items-center text-center gap-1 transition">
+            <span class="text-xl">🌐</span>
+            <span class="text-[10px] font-semibold leading-tight" data-i18n="goal_language">Til muloqot</span>
+          </button>
+        </div>
+
+        <!-- ANKETA KARTASI -->
+        <div id="discover-card-container"></div>
+      </section>
+
+      <!-- 2. LAYK -->
+      <section id="view-likes" class="hidden space-y-3">
+        <div class="flex items-center justify-between bg-white rounded-2xl p-3.5 border border-[#dbece4]">
+          <h2 class="font-bold text-base" data-i18n="likesTitle">Sizga layk bosganlar</h2>
+          <span id="likes-count-pill" class="text-xs font-bold px-2.5 py-1 rounded-full bg-rose-50 text-rose-600 border border-rose-200">0</span>
+        </div>
+        <div id="likes-list" class="space-y-2.5"></div>
+      </section>
+
+      <!-- 3. CHAT -->
+      <section id="view-chat" class="hidden space-y-3">
+        <div id="chat-list-view" class="space-y-2.5">
+          <div class="flex items-center justify-between bg-white rounded-2xl p-3.5 border border-[#dbece4]">
+            <h2 class="font-bold text-base" data-i18n="chatTitle">Chatlar</h2>
+            <span id="chat-unread-total" class="text-xs font-bold px-2.5 py-1 rounded-full bg-teal-50 text-teal-700 border border-teal-200">0</span>
+          </div>
+          <div id="chat-conversations" class="space-y-2"></div>
+        </div>
+
+        <div id="chat-room-view" class="hidden bg-white rounded-3xl border border-[#dbece4] overflow-hidden flex flex-col h-[76vh]">
+          <div class="p-3 border-b border-[#dbece4] flex items-center justify-between bg-white">
+            <div class="flex items-center gap-2.5 cursor-pointer" onclick="openChatPartnerProfile()">
+              <button onclick="event.stopPropagation(); closeChatRoom()" class="w-8 h-8 rounded-xl bg-[#effaf5] border border-[#dbece4] flex items-center justify-center font-bold">←</button>
+              <img id="chat-partner-avatar" src="" class="w-9 h-9 rounded-full object-cover border border-[#dbece4]" />
+              <div>
+                <div id="chat-partner-name" class="font-bold text-sm leading-tight"></div>
+                <div id="chat-partner-status" class="text-[11px] text-teal-600"></div>
+              </div>
+            </div>
+            <button onclick="blockChatPartner()" class="text-xs px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 font-semibold" data-i18n="blockBtn">Bloklash</button>
+          </div>
+
+          <div id="chat-messages" class="flex-1 overflow-y-auto p-3.5 space-y-2.5 bg-[#effaf5]/60"></div>
+
+          <div id="chat-media-menu" class="hidden px-3 py-2 bg-white border-t border-[#dbece4] flex gap-2">
+            <label class="flex-1 py-2 rounded-xl bg-[#effaf5] border border-[#dbece4] text-center text-xs font-semibold cursor-pointer">
+              🖼️ <span data-i18n="sendPhoto">Rasm</span>
+              <input type="file" accept="image/*" class="hidden" onchange="sendChatMedia(this, 'image')" />
+            </label>
+            <label class="flex-1 py-2 rounded-xl bg-[#effaf5] border border-[#dbece4] text-center text-xs font-semibold cursor-pointer">
+              🎥 <span data-i18n="sendVideo">10s Video</span>
+              <input type="file" accept="video/*" class="hidden" onchange="sendChatMedia(this, 'video')" />
+            </label>
+            <button id="btn-voice-rec" onclick="toggleVoiceRecord()" class="flex-1 py-2 rounded-xl bg-[#effaf5] border border-[#dbece4] text-center text-xs font-semibold">
+              🎙️ <span data-i18n="sendVoice">Ovoz</span>
+            </button>
+            <button onclick="insertQuickEmoji()" class="px-3 py-2 rounded-xl bg-[#effaf5] border border-[#dbece4] text-sm">😊</button>
+          </div>
+
+          <div class="p-2.5 bg-white border-t border-[#dbece4] flex items-center gap-2">
+            <button onclick="toggleChatMediaMenu()" class="w-10 h-10 rounded-full bg-[#effaf5] border border-[#dbece4] font-bold text-lg text-teal-700">+</button>
+            <input id="chat-input" type="text" placeholder="Xabar yozing..." onkeydown="if(event.key==='Enter') sendTextMessage()" class="flex-1 bg-[#effaf5] border border-[#dbece4] rounded-full px-4 py-2.5 text-sm outline-none" />
+            <button onclick="sendTextMessage()" class="w-10 h-10 rounded-full bg-teal-600 text-white flex items-center justify-center font-bold">➤</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. PROFIL -->
+      <section id="view-profile" class="hidden space-y-3">
+        <div id="profile-summary-card"></div>
+      </section>
+
+      <!-- RO'YXATDAN O'TISH / TAHRIRLASH -->
+      <section id="view-edit-profile" class="hidden space-y-3">
+        <div class="bg-white rounded-3xl p-4 border border-[#dbece4] space-y-3.5 shadow-sm">
+          <div class="flex items-center justify-between">
+            <h2 id="form-title" class="text-lg font-bold">Anketa to'ldirish</h2>
+            <button id="btn-cancel-edit" onclick="cancelEditProfile()" class="hidden text-xs px-3 py-1.5 rounded-xl bg-[#effaf5] border border-[#dbece4] font-semibold">← Ortga</button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <div><label class="text-xs font-semibold text-slate-600">Ism *</label><input id="reg-first-name" type="text" class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm outline-none" /></div>
+            <div><label class="text-xs font-semibold text-slate-600">Familiya</label><input id="reg-last-name" type="text" class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm outline-none" /></div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <div><label class="text-xs font-semibold text-slate-600">Yosh (18+) *</label><input id="reg-age" type="number" min="18" max="99" value="22" class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm outline-none" /></div>
+            <div>
+              <label class="text-xs font-semibold text-slate-600">Jins *</label>
+              <select id="reg-gender" class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm outline-none">
+                <option value="male">Erkak</option>
+                <option value="female">Ayol</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="text-xs font-semibold text-slate-600">Oilaviy holati</label>
+              <select id="reg-marital" class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm outline-none">
+                <option value="single">Bo'ydoq / Turmush qurmagan</option>
+                <option value="married">Oilali</option>
+              </select>
+            </div>
+            <div>
+              <label class="text-xs font-semibold text-slate-600">Oldin oila qurganmi?</label>
+              <select id="reg-prev-married" class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm outline-none">
+                <option value="false">Yo'q</option>
+                <option value="true">Ha</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <div><label class="text-xs font-semibold text-slate-600">Millati</label><input id="reg-nationality" type="text" placeholder="O'zbek" class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm outline-none" /></div>
+            <div><label class="text-xs font-semibold text-slate-600">Ma'lumoti</label><input id="reg-education" type="text" placeholder="Oliy / O'rta" class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm outline-none" /></div>
+          </div>
+
+          <div><label class="text-xs font-semibold text-slate-600">Ish joyi</label><input id="reg-workplace" type="text" placeholder="Kompaniya yoki kasb" class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm outline-none" /></div>
+
+          <div class="p-3 rounded-2xl bg-[#effaf5] border border-[#dbece4] space-y-2">
+            <div class="text-xs font-bold text-teal-800">Tug'ilgan joyi (O'zbekiston) *</div>
+            <div class="grid grid-cols-2 gap-2">
+              <select id="reg-region" onchange="onRegRegionChange()" class="w-full bg-white border border-[#dbece4] rounded-xl px-2.5 py-2 text-xs outline-none"></select>
+              <select id="reg-city" class="w-full bg-white border border-[#dbece4] rounded-xl px-2.5 py-2 text-xs outline-none"></select>
+            </div>
+            <div class="text-xs font-bold text-teal-800 pt-1">Hozir qayerda yashaydi *</div>
+            <input id="reg-current-loc" type="text" placeholder="Masalan: Toshkent, Chilonzor" class="w-full bg-white border border-[#dbece4] rounded-xl px-3 py-2 text-xs outline-none" />
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <div><label class="text-xs font-semibold text-slate-600">Bo'yi (sm)</label><input id="reg-height" type="number" placeholder="175" class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm outline-none" /></div>
+            <div><label class="text-xs font-semibold text-slate-600">Vazni (kg)</label><input id="reg-weight" type="number" placeholder="70" class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm outline-none" /></div>
+          </div>
+
+          <div>
+            <label class="text-xs font-semibold text-slate-600 block mb-1.5">Maqsadingiz (4 tadan 2 tagacha tanlang) *</label>
+            <div class="grid grid-cols-2 gap-2" id="reg-goals-box">
+              <button type="button" onclick="toggleGoalPick('marriage')" data-goal="marriage" class="goal-pick py-2 px-3 rounded-xl border border-[#dbece4] text-xs font-semibold text-left">💍 Oila qurish</button>
+              <button type="button" onclick="toggleGoalPick('love')" data-goal="love" class="goal-pick py-2 px-3 rounded-xl border border-[#dbece4] text-xs font-semibold text-left">💞 Sevgisini topish</button>
+              <button type="button" onclick="toggleGoalPick('friends')" data-goal="friends" class="goal-pick py-2 px-3 rounded-xl border border-[#dbece4] text-xs font-semibold text-left">🤝 Do'st topish</button>
+              <button type="button" onclick="toggleGoalPick('language')" data-goal="language" class="goal-pick py-2 px-3 rounded-xl border border-[#dbece4] text-xs font-semibold text-left">🌐 Til muloqot</button>
+            </div>
+          </div>
+
+          <div><label class="text-xs font-semibold text-slate-600">Qiziqishlari (vergul bilan)</label><input id="reg-interests" type="text" placeholder="Sayohat, sport, kitob, kino" class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm outline-none" /></div>
+          <div><label class="text-xs font-semibold text-slate-600">O'zingiz haqingizda qisqa ma'lumot</label><textarea id="reg-bio" rows="3" class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm outline-none"></textarea></div>
+
+          <div class="flex items-center justify-between p-3 rounded-2xl bg-[#effaf5] border border-[#dbece4]">
+            <div>
+              <div class="text-xs font-bold">Yopiq profil (Xavfsizlik)</div>
+              <div class="text-[11px] text-slate-500">Rasmlarni saqlashni cheklaydi</div>
+            </div>
+            <input id="reg-private" type="checkbox" class="w-5 h-5 accent-teal-600" />
+          </div>
+
+          <!-- 6 TA RASM -->
+          <div class="space-y-2">
+            <label class="text-xs font-bold text-slate-700 block">Rasmlar (6 tagacha) *</label>
+            <input id="reg-photos-input" type="file" accept="image/*" multiple onchange="handlePhotoUpload(this)" class="w-full text-xs" />
+            <div id="reg-photos-preview" class="grid grid-cols-3 gap-2"></div>
+          </div>
+
+          <!-- 30s VIDEO (PREMIUM) -->
+          <div id="reg-video-box" class="p-3 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
+            <div class="text-xs font-bold text-amber-800">👑 Video (30 soniyagacha, faqat Premium)</div>
+            <input id="reg-video-input" type="file" accept="video/*" onchange="handleProfileVideoUpload(this)" class="w-full text-xs" />
+            <div id="reg-video-status" class="text-[11px] text-amber-700"></div>
+          </div>
+
+          <button onclick="saveProfileForm()" id="btn-save-profile" class="w-full py-3.5 rounded-2xl bg-teal-600 text-white font-bold text-sm shadow-sm active:scale-95 transition">Saqlash va davom etish</button>
+        </div>
+      </section>
+
+      <!-- 5. OBUNA (PREMIUM) -->
+      <section id="view-premium" class="hidden space-y-3"></section>
+    </main>
+
+    <!-- PASTKI MENYU (5 TA TUGMA) -->
+    <nav class="fixed bottom-0 inset-x-0 bg-white border-t border-[#dbece4] flex justify-around items-center h-16 px-1 z-50 max-w-md mx-auto">
+      <button onclick="switchTab('discover')" data-tab="discover" class="nav-btn flex flex-col items-center justify-center gap-0.5 w-full h-full text-teal-700">
+        <span class="text-lg">❤️</span><span class="text-[11px] font-bold" data-i18n="nav_discover">Tanishuv</span>
+      </button>
+      <button onclick="switchTab('likes')" data-tab="likes" class="nav-btn flex flex-col items-center justify-center gap-0.5 w-full h-full text-slate-400">
+        <span class="text-lg">💖</span><span class="text-[11px] font-bold" data-i18n="nav_likes">Layk</span>
+      </button>
+      <button onclick="switchTab('chat')" data-tab="chat" class="nav-btn relative flex flex-col items-center justify-center gap-0.5 w-full h-full text-slate-400">
+        <span class="text-lg">💬</span><span class="text-[11px] font-bold" data-i18n="nav_chat">Chat</span>
+        <span id="nav-chat-badge" class="hidden absolute top-1.5 right-4 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">0</span>
+      </button>
+      <button onclick="switchTab('profile')" data-tab="profile" class="nav-btn flex flex-col items-center justify-center gap-0.5 w-full h-full text-slate-400">
+        <span class="text-lg">👤</span><span class="text-[11px] font-bold" data-i18n="nav_profile">Profil</span>
+      </button>
+      <button onclick="switchTab('premium')" data-tab="premium" class="nav-btn flex flex-col items-center justify-center gap-0.5 w-full h-full text-slate-400">
+        <span class="text-lg">👑</span><span class="text-[11px] font-bold" data-i18n="nav_premium">Obuna</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- RASM KATTALASHTIRISH (LIGHTBOX) -->
+  <div id="modal-lightbox" class="hidden fixed inset-0 z-[70] bg-black/95 flex flex-col justify-between p-4">
+    <div class="flex items-center justify-between text-white">
+      <span id="lightbox-counter" class="text-sm font-bold">1 / 1</span>
+      <button onclick="closeLightbox()" class="w-9 h-9 rounded-full bg-white/15 flex items-center justify-center text-lg font-bold">✕</button>
+    </div>
+    <div class="flex-1 flex items-center justify-center relative overflow-hidden">
+      <button onclick="lightboxStep(-1)" class="absolute left-1 z-10 w-10 h-10 rounded-full bg-white/20 text-white font-bold">◀</button>
+      <img id="lightbox-img" src="" class="max-h-[78vh] max-w-full rounded-2xl object-contain no-save" oncontextmenu="return false" />
+      <button onclick="lightboxStep(1)" class="absolute right-1 z-10 w-10 h-10 rounded-full bg-white/20 text-white font-bold">▶</button>
+    </div>
+    <div class="text-center text-xs text-slate-300">Chapga yoki o'ngga suring · Yopish uchun ✕ bosing</div>
+  </div>
+
+  <!-- O'ZARO MOSLIK (MATCH) MODALI -->
+  <div id="modal-match" class="hidden fixed inset-0 z-[65] bg-black/60 backdrop-blur-sm flex items-center justify-center p-5">
+    <div class="bg-white rounded-3xl p-6 max-w-xs w-full text-center space-y-4 shadow-xl">
+      <div class="text-3xl">🎉 O'zaro moslik!</div>
+      <img id="match-avatar" src="" class="w-24 h-24 rounded-full object-cover mx-auto border-4 border-teal-500" />
+      <div id="match-name" class="font-bold text-lg"></div>
+      <p class="text-xs text-slate-500">Siz va bu foydalanuvchi bir-biringizga yoqdingiz!</p>
+      <div class="space-y-2">
+        <button onclick="startChatFromMatch()" class="w-full py-3 rounded-2xl bg-teal-600 text-white font-bold text-sm">Chatni boshlash</button>
+        <button onclick="document.getElementById('modal-match').classList.add('hidden')" class="w-full py-3 rounded-2xl bg-[#effaf5] text-slate-700 font-semibold text-sm border border-[#dbece4]">Davom etish</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- UMUMIY MODAL (BILDIRISHNOMA, PROFIL, ADMIN, PAYME) -->
+  <div id="modal-generic" class="hidden fixed inset-0 z-[60] bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="p-4 border-b border-[#dbece4] flex items-center justify-between">
+        <h3 id="modal-generic-title" class="font-bold text-base"></h3>
+        <button onclick="closeGenericModal()" class="w-8 h-8 rounded-full bg-[#effaf5] font-bold text-slate-600">✕</button>
+      </div>
+      <div id="modal-generic-body" class="p-4 overflow-y-auto space-y-3 text-sm"></div>
+    </div>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+  <script src="chat.js"></script>
+  <script src="admin.js"></script>
+</body>
 </html>
