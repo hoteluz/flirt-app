@@ -4,6 +4,8 @@ let isRecordingVoice = false;
 let chatMsgCache = {};
 let typingTimer = null;
 let lastTypingSent = 0;
+let chatPinBottomUntil = 0;
+let chatResizeObserver = null;
 
 function playNotifSound() {
   try {
@@ -33,6 +35,27 @@ function scrollChatToBottom() {
   }
 }
 
+function onChatMediaLoad() {
+  const box = document.getElementById('chat-messages');
+  if (!box) return;
+  const nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 260;
+  if (Date.now() < chatPinBottomUntil || nearBottom) {
+    scrollChatToBottom();
+  }
+}
+
+function observeChatInnerResize() {
+  const inner = document.getElementById('chat-messages-inner');
+  if (!inner || typeof ResizeObserver === 'undefined') return;
+  if (chatResizeObserver) chatResizeObserver.disconnect();
+  chatResizeObserver = new ResizeObserver(() => {
+    if (Date.now() < chatPinBottomUntil) {
+      scrollChatToBottom();
+    }
+  });
+  chatResizeObserver.observe(inner);
+}
+
 function syncChatViewportHeight() {
   const roomEl = document.getElementById('chat-room-view');
   if (!roomEl || roomEl.classList.contains('hidden')) return;
@@ -59,9 +82,11 @@ function setFullscreenChatLayout(isRoomOpen) {
       syncChatViewportHeight();
     }
     if (msgBox) {
-      msgBox.className = 'flex-1 min-h-0 overflow-y-auto space-y-2.5 px-1 py-2';
+      msgBox.className = 'flex-1 min-h-0 overflow-y-auto px-1 py-2';
       msgBox.style.height = 'auto';
       msgBox.style.maxHeight = 'none';
+      msgBox.style.overflowAnchor = 'none';
+      msgBox.style.scrollBehavior = 'auto';
     }
     if (window.visualViewport && !window._flirtVpBound) {
       window.visualViewport.addEventListener('resize', syncChatViewportHeight);
@@ -74,6 +99,10 @@ function setFullscreenChatLayout(isRoomOpen) {
     if (roomEl) {
       roomEl.className = 'hidden space-y-3';
       roomEl.style.height = '';
+    }
+    if (chatResizeObserver) {
+      chatResizeObserver.disconnect();
+      chatResizeObserver = null;
     }
     if (typeof updateBackBar === 'function' && APP_STATE.activeTab) {
       updateBackBar(APP_STATE.activeTab);
@@ -251,6 +280,7 @@ function bindChatTypingInput() {
     });
   });
   inp.addEventListener('focus', () => {
+    chatPinBottomUntil = Date.now() + 900;
     setTimeout(syncChatViewportHeight, 120);
     setTimeout(syncChatViewportHeight, 320);
   });
@@ -259,6 +289,7 @@ function bindChatTypingInput() {
 
 async function openChatWithUser(user) {
   APP_STATE.activeChatPartner = user;
+  chatPinBottomUntil = Date.now() + 3000;
   if (APP_STATE.activeTab !== 'chat') switchTab('chat');
   else renderChatTab();
 
@@ -299,11 +330,11 @@ function buildChatBubbleHtml(m) {
   const mine = m.sender_id === myId;
   let content = '';
   if (m.media_type === 'image') {
-    content = `<img src="${m.media_url}" onload="scrollChatToBottom()" onclick="event.stopPropagation(); openLightbox(['${m.media_url}'], 0)" class="w-[210px] min-h-[140px] object-cover rounded-xl cursor-pointer bg-black/10" />`;
+    content = `<img src="${m.media_url}" onload="onChatMediaLoad()" onclick="event.stopPropagation(); openLightbox(['${m.media_url}'], 0)" class="w-[210px] h-[240px] object-cover rounded-xl cursor-pointer bg-black/10" />`;
   } else if (m.media_type === 'video') {
     content = `
       <div class="space-y-1.5" onclick="event.stopPropagation()">
-        <video src="${m.media_url}" controls playsinline onloadedmetadata="this.muted=false;this.volume=1;scrollChatToBottom()" onplay="this.muted=false;this.volume=1;" class="w-[240px] h-[200px] object-contain rounded-xl bg-black"></video>
+        <video src="${m.media_url}" controls playsinline onloadedmetadata="this.muted=false;this.volume=1;onChatMediaLoad()" onplay="this.muted=false;this.volume=1;" class="w-[240px] h-[200px] object-contain rounded-xl bg-black"></video>
         <button type="button" onclick="openVideoFullscreen('${m.media_url}')" class="w-full py-1.5 rounded-lg ${mine ? 'bg-white/20 text-white' : 'bg-[#effaf5] text-teal-800 border border-[#dbece4]'} text-xs font-bold">
           ⛶ ${isRu ? 'На весь экран' : 'Katta ekran'}
         </button>
@@ -340,6 +371,7 @@ async function loadChatMessages() {
   if (!partner) return;
   const myId = APP_STATE.profile.id;
   const box = document.getElementById('chat-messages');
+  chatPinBottomUntil = Date.now() + 2500;
 
   const { data } = await sb
     .from('messages')
@@ -360,10 +392,12 @@ async function loadChatMessages() {
     return;
   }
 
-  box.innerHTML = msgs.map(buildChatBubbleHtml).join('');
+  box.innerHTML = `<div id="chat-messages-inner" class="space-y-2.5">${msgs.map(buildChatBubbleHtml).join('')}</div>`;
+  observeChatInnerResize();
   scrollChatToBottom();
   requestAnimationFrame(scrollChatToBottom);
-  setTimeout(scrollChatToBottom, 180);
+  setTimeout(scrollChatToBottom, 150);
+  setTimeout(scrollChatToBottom, 450);
 }
 
 function openMessageActions(msgId, mine) {
@@ -415,6 +449,7 @@ async function sendTextMessage() {
   input.value = '';
   const picker = document.getElementById('chat-emoji-picker');
   if (picker) picker.classList.add('hidden');
+  chatPinBottomUntil = Date.now() + 800;
 
   const { data } = await sb.from('messages').insert({
     sender_id: APP_STATE.profile.id,
@@ -425,10 +460,14 @@ async function sendTextMessage() {
 
   if (data) {
     chatMsgCache[data.id] = data;
+    const inner = document.getElementById('chat-messages-inner');
     const box = document.getElementById('chat-messages');
-    if (box) {
-      if (Object.keys(chatMsgCache).length === 1) box.innerHTML = '';
-      box.insertAdjacentHTML('beforeend', buildChatBubbleHtml(data));
+    if (inner) {
+      inner.insertAdjacentHTML('beforeend', buildChatBubbleHtml(data));
+      scrollChatToBottom();
+    } else if (box) {
+      box.innerHTML = `<div id="chat-messages-inner" class="space-y-2.5">${buildChatBubbleHtml(data)}</div>`;
+      observeChatInnerResize();
       scrollChatToBottom();
     }
   } else {
