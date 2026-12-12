@@ -128,6 +128,9 @@ function updateBackBar(tab) {
 
 function switchTab(tab) {
   APP_STATE.activeTab = tab;
+  const userProfileView = document.getElementById('view-user-profile');
+  if (userProfileView) userProfileView.classList.add('hidden');
+
   ['discover', 'likes', 'chat', 'profile', 'edit-profile', 'premium'].forEach(v => {
     document.getElementById(`view-${v}`).classList.add('hidden');
   });
@@ -183,6 +186,9 @@ function renderActiveTab() {
 function openEditProfileForm(isEdit) {
   const isRu = APP_STATE.lang === 'ru';
   APP_STATE.isEditingProfile = isEdit;
+  const userProfileView = document.getElementById('view-user-profile');
+  if (userProfileView) userProfileView.classList.add('hidden');
+
   ['discover', 'likes', 'chat', 'profile', 'premium'].forEach(v => {
     document.getElementById(`view-${v}`).classList.add('hidden');
   });
@@ -720,7 +726,7 @@ function openLightbox(photos, idx) {
   APP_STATE.lightboxIndex = idx || 0;
 
   const modal = document.getElementById('modal-lightbox');
-  modal.className = 'fixed inset-0 z-50 bg-black';
+  modal.className = 'fixed inset-0 z-[9999] bg-black';
   modal.innerHTML = `
     <div class="relative w-full h-full flex items-center justify-center bg-black">
       <div id="lightbox-counter" class="absolute top-4 left-4 z-10 px-3 py-1 rounded-full bg-black/60 text-white text-xs font-bold"></div>
