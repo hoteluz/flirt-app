@@ -1,5 +1,6 @@
 // --- 1. PROFIL BO'LIMI (TZ 5, 6-bandlar) ---
 function renderProfileTab() {
+  const isRu = APP_STATE.lang === 'ru';
   const p = APP_STATE.profile;
   if (!p) return;
   const prem = isUserPremium(p);
@@ -18,44 +19,46 @@ function renderProfileTab() {
             <div class="mt-1">
               ${prem
                 ? `<span class="px-2 py-0.5 rounded-lg bg-amber-400 text-slate-950 text-[10px] font-extrabold">👑 PREMIUM</span>`
-                : `<span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-bold">Bepul tarif</span>`}
+                : `<span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-bold">${isRu ? 'Бесплатный тариф' : 'Bepul tarif'}</span>`}
             </div>
           </div>
         </div>
         <div class="flex flex-col gap-1.5">
-          <button onclick="openEditProfileForm(true)" class="px-3 py-1.5 rounded-xl bg-teal-50 text-teal-800 border border-teal-200 text-xs font-bold">✏️ Tahrirlash</button>
-          <button onclick="deleteMyAccount()" class="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold">🗑 O'chirish</button>
+          <button onclick="openEditProfileForm(true)" class="px-3 py-1.5 rounded-xl bg-teal-50 text-teal-800 border border-teal-200 text-xs font-bold">${isRu ? '✏️ Редактировать' : '✏️ Tahrirlash'}</button>
+          <button onclick="deleteMyAccount()" class="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold">${isRu ? '🗑 Удалить' : "🗑 O'chirish"}</button>
         </div>
       </div>
 
       <div onclick="switchTab('premium')" class="p-3 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 flex items-center justify-between cursor-pointer">
         <div>
-          <div class="text-xs font-extrabold text-amber-900">👑 Premium obunasi</div>
-          <div class="text-[11px] text-amber-700">${prem ? 'Obuna faol · Cheksiz svayp' : `${Number(APP_STATE.settings.premium_price_uzs).toLocaleString()} so'm / oy`}</div>
+          <div class="text-xs font-extrabold text-amber-900">${isRu ? '👑 Premium подписка' : '👑 Premium obunasi'}</div>
+          <div class="text-[11px] text-amber-700">${prem
+            ? (isRu ? 'Подписка активна · Безлимит' : 'Obuna faol · Cheksiz svayp')
+            : `${Number(APP_STATE.settings.premium_price_uzs).toLocaleString()} ${isRu ? 'сум / мес' : "so'm / oy"}`}</div>
         </div>
-        <span class="text-xs font-bold text-amber-800">Ochish →</span>
+        <span class="text-xs font-bold text-amber-800">${isRu ? 'Открыть →' : 'Ochish →'}</span>
       </div>
     </div>
 
     <div class="bg-white rounded-3xl border border-[#dbece4] divide-y divide-[#dbece4] overflow-hidden shadow-sm">
       <button onclick="switchTab('likes')" class="w-full p-3.5 flex items-center justify-between text-left hover:bg-[#effaf5]">
-        <span class="text-sm font-semibold">❤️ Kim layk bosgani</span><span class="text-slate-400">›</span>
+        <span class="text-sm font-semibold">${isRu ? '❤️ Кто поставил лайк' : '❤️ Kim layk bosgani'}</span><span class="text-slate-400">›</span>
       </button>
       <button onclick="openProfileGuestsModal()" class="w-full p-3.5 flex items-center justify-between text-left hover:bg-[#effaf5]">
-        <span class="text-sm font-semibold">👀 Kim anketani ko'rgani (Mehmonlar)</span><span class="text-slate-400">›</span>
+        <span class="text-sm font-semibold">${isRu ? '👀 Кто смотрел анкету (Гости)' : "👀 Kim anketani ko'rgani (Mehmonlar)"}</span><span class="text-slate-400">›</span>
       </button>
       <button onclick="openBlockedListModal()" class="w-full p-3.5 flex items-center justify-between text-left hover:bg-[#effaf5]">
-        <span class="text-sm font-semibold">🚫 Bloklanganlar</span><span class="text-slate-400">›</span>
+        <span class="text-sm font-semibold">${isRu ? '🚫 Заблокированные' : '🚫 Bloklanganlar'}</span><span class="text-slate-400">›</span>
       </button>
       <button onclick="openFeedbackModal()" class="w-full p-3.5 flex items-center justify-between text-left hover:bg-[#effaf5]">
-        <span class="text-sm font-semibold">💬 Fikr va takliflar</span><span class="text-slate-400">›</span>
+        <span class="text-sm font-semibold">${isRu ? '💬 Отзывы и предложения' : '💬 Fikr va takliflar'}</span><span class="text-slate-400">›</span>
       </button>
       <button onclick="openAdminContactModal()" class="w-full p-3.5 flex items-center justify-between text-left hover:bg-[#effaf5]">
-        <span class="text-sm font-semibold">📞 Admin bilan bog'lanish</span><span class="text-slate-400">›</span>
+        <span class="text-sm font-semibold">${isRu ? '📞 Связаться с админом' : "📞 Admin bilan bog'lanish"}</span><span class="text-slate-400">›</span>
       </button>
       ${p.is_admin ? `
         <button onclick="openAdminPanel()" class="w-full p-3.5 flex items-center justify-between text-left bg-teal-50/70 text-teal-900">
-          <span class="text-sm font-extrabold">🛡️ Admin Panel</span><span class="text-teal-700 font-bold">›</span>
+          <span class="text-sm font-extrabold">${isRu ? '🛡️ Админ-панель' : '🛡️ Admin Panel'}</span><span class="text-teal-700 font-bold">›</span>
         </button>
       ` : ''}
     </div>
@@ -63,13 +66,18 @@ function renderProfileTab() {
 }
 
 async function deleteMyAccount() {
-  if (!confirm("Anketangizni butunlay o'chirmoqchimisiz? Bu amalni ortga qaytarib bo'lmaydi.")) return;
+  const isRu = APP_STATE.lang === 'ru';
+  const msg = isRu
+    ? 'Вы действительно хотите удалить анкету навсегда? Это действие нельзя отменить.'
+    : "Anketangizni butunlay o'chirmoqchimisiz? Bu amalni ortga qaytarib bo'lmaydi.";
+  if (!confirm(msg)) return;
   await sb.from('profiles').delete().eq('id', APP_STATE.profile.id);
   localStorage.clear();
   location.reload();
 }
 
 async function openProfileGuestsModal() {
+  const isRu = APP_STATE.lang === 'ru';
   const prem = isUserPremium(APP_STATE.profile);
   const { data: views } = await sb
     .from('profile_views')
@@ -80,7 +88,7 @@ async function openProfileGuestsModal() {
 
   const uniqueIds = Array.from(new Set((views || []).map(v => v.viewer_id)));
   if (!uniqueIds.length) {
-    openGenericModal('👀 Mehmonlar', '<p class="text-center text-slate-500 py-6">Hozircha mehmonlar yo‘q.</p>');
+    openGenericModal(isRu ? '👀 Гости' : '👀 Mehmonlar', `<p class="text-center text-slate-500 py-6">${isRu ? 'Пока гостей нет.' : 'Hozircha mehmonlar yo‘q.'}</p>`);
     return;
   }
 
@@ -91,7 +99,7 @@ async function openProfileGuestsModal() {
         <div class="p-3 rounded-2xl bg-[#effaf5] border border-[#dbece4] flex items-center justify-between gap-2">
           <div class="flex items-center gap-2.5">
             <img src="${u.photos?.[0] || ''}" class="w-11 h-11 rounded-full object-cover blur-lock" />
-            <div><div class="font-bold text-xs">****, ${u.age}</div><div class="text-[11px] text-slate-500">Premium bilan ochiladi</div></div>
+            <div><div class="font-bold text-xs">****, ${u.age}</div><div class="text-[11px] text-slate-500">${isRu ? 'Откроется с Premium' : 'Premium bilan ochiladi'}</div></div>
           </div>
           <button onclick="closeGenericModal(); switchTab('premium')" class="px-3 py-1.5 rounded-xl bg-amber-400 text-xs font-bold">Premium</button>
         </div>
@@ -103,29 +111,31 @@ async function openProfileGuestsModal() {
           <img src="${u.photos?.[0] || ''}" class="w-11 h-11 rounded-full object-cover" />
           <div><div class="font-bold text-xs">${u.first_name}, ${u.age}</div><div class="text-[11px] text-slate-500">${u.birth_region}</div></div>
         </div>
-        <button onclick='closeGenericModal(); openChatWithId("${u.id}")' class="px-3 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-bold">Xabar</button>
+        <button onclick='closeGenericModal(); openChatWithId("${u.id}")' class="px-3 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-bold">${isRu ? 'Написать' : 'Xabar'}</button>
       </div>
     `;
   }).join('');
 
-  openGenericModal('👀 Anketangizni ko‘rganlar', html);
+  openGenericModal(isRu ? '👀 Кто смотрел анкету' : '👀 Anketangizni ko‘rganlar', html);
 }
 
 async function openBlockedListModal() {
+  const isRu = APP_STATE.lang === 'ru';
+  const title = isRu ? '🚫 Заблокированные' : '🚫 Bloklanganlar';
   const { data: blocks } = await sb.from('blocks').select('blocked_id').eq('blocker_id', APP_STATE.profile.id);
   const ids = (blocks || []).map(b => b.blocked_id);
   if (!ids.length) {
-    openGenericModal('🚫 Bloklanganlar', '<p class="text-center text-slate-500 py-6">Bloklangan foydalanuvchilar yo‘q.</p>');
+    openGenericModal(title, `<p class="text-center text-slate-500 py-6">${isRu ? 'Заблокированных пользователей нет.' : 'Bloklangan foydalanuvchilar yo‘q.'}</p>`);
     return;
   }
   const { data: users } = await sb.from('profiles').select('*').in('id', ids);
   const html = (users || []).map(u => `
     <div class="p-3 rounded-2xl bg-[#effaf5] border border-[#dbece4] flex items-center justify-between">
       <div class="font-bold text-sm">${u.first_name}, ${u.age}</div>
-      <button onclick="unblockUser('${u.id}')" class="px-3 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-bold">Blokdan chiqarish</button>
+      <button onclick="unblockUser('${u.id}')" class="px-3 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-bold">${isRu ? 'Разблокировать' : 'Blokdan chiqarish'}</button>
     </div>
   `).join('');
-  openGenericModal('🚫 Bloklanganlar', html);
+  openGenericModal(title, html);
 }
 
 async function unblockUser(targetId) {
@@ -134,32 +144,35 @@ async function unblockUser(targetId) {
 }
 
 function openFeedbackModal() {
-  openGenericModal('💬 Fikr va takliflar', `
+  const isRu = APP_STATE.lang === 'ru';
+  openGenericModal(isRu ? '💬 Отзывы и предложения' : '💬 Fikr va takliflar', `
     <div class="space-y-3">
-      <textarea id="feedback-text" rows="4" placeholder="Taklif yoki muammoni yozing..." class="w-full bg-[#effaf5] border border-[#dbece4] rounded-2xl p-3 text-sm outline-none"></textarea>
-      <button onclick="submitFeedback()" class="w-full py-3 rounded-2xl bg-teal-600 text-white font-bold text-sm">Yuborish</button>
+      <textarea id="feedback-text" rows="4" placeholder="${isRu ? 'Напишите предложение или проблему...' : 'Taklif yoki muammoni yozing...'}" class="w-full bg-[#effaf5] border border-[#dbece4] rounded-2xl p-3 text-sm outline-none"></textarea>
+      <button onclick="submitFeedback()" class="w-full py-3 rounded-2xl bg-teal-600 text-white font-bold text-sm">${isRu ? 'Отправить' : 'Yuborish'}</button>
     </div>
   `);
 }
 
 async function submitFeedback() {
+  const isRu = APP_STATE.lang === 'ru';
   const msg = document.getElementById('feedback-text').value.trim();
-  if (!msg) return alert('Matn yozing!');
+  if (!msg) return alert(isRu ? 'Напишите текст!' : 'Matn yozing!');
   await sb.from('feedback').insert({ user_id: APP_STATE.profile.id, message: msg });
   closeGenericModal();
-  alert('Rahmat! Fikringiz adminga yuborildi.');
+  alert(isRu ? 'Спасибо! Ваш отзыв отправлен администратору.' : 'Rahmat! Fikringiz adminga yuborildi.');
 }
 
 function openAdminContactModal() {
+  const isRu = APP_STATE.lang === 'ru';
   const s = APP_STATE.settings;
-  openGenericModal("📞 Admin bilan bog'lanish", `
+  openGenericModal(isRu ? '📞 Связаться с админом' : "📞 Admin bilan bog'lanish", `
     <div class="space-y-2.5 text-sm">
       <div class="p-3.5 rounded-2xl bg-[#effaf5] border border-[#dbece4]">
         <div class="text-xs text-slate-500">Telegram</div>
         <div class="font-bold text-teal-800">${s.admin_telegram || '@admin'}</div>
       </div>
       <div class="p-3.5 rounded-2xl bg-[#effaf5] border border-[#dbece4]">
-        <div class="text-xs text-slate-500">Telefon</div>
+        <div class="text-xs text-slate-500">${isRu ? 'Телефон' : 'Telefon'}</div>
         <div class="font-bold text-teal-800">${s.admin_phone || '+998900000000'}</div>
       </div>
     </div>
@@ -168,43 +181,48 @@ function openAdminContactModal() {
 
 // --- 2. OBUNA / PREMIUM VA PAYME (TZ 4, 14, 22-bandlar) ---
 function renderPremiumTab() {
+  const isRu = APP_STATE.lang === 'ru';
   const s = APP_STATE.settings;
   const prem = isUserPremium(APP_STATE.profile);
-  const priceText = s.is_everything_free ? "0 so'm (Bepul)" : `${Number(s.premium_price_uzs).toLocaleString()} so'm / oy`;
+  const priceText = s.is_everything_free
+    ? (isRu ? '0 сум (Бесплатно)' : "0 so'm (Bepul)")
+    : `${Number(s.premium_price_uzs).toLocaleString()} ${isRu ? 'сум / мес' : "so'm / oy"}`;
   const box = document.getElementById('view-premium');
 
   box.innerHTML = `
     <div class="bg-white rounded-3xl p-4 border border-[#dbece4] space-y-3.5 shadow-sm">
       <div class="flex items-center justify-between">
-        <h2 class="text-lg font-extrabold">🆓 Bepul tarif</h2>
-        <span class="px-3 py-1 rounded-full text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200">24 soatlik limit</span>
+        <h2 class="text-lg font-extrabold">${isRu ? '🆓 Бесплатный тариф' : '🆓 Bepul tarif'}</h2>
+        <span class="px-3 py-1 rounded-full text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200">${isRu ? 'Лимит на 24 часа' : '24 soatlik limit'}</span>
       </div>
 
       <div class="p-3 rounded-2xl bg-[#effaf5] border border-[#dbece4] space-y-1.5 text-xs">
-        <div>• Svayp qilish: <b>${s.free_daily_swipes} ta</b></div>
-        <div>• Super layk: <b>${s.free_daily_superlikes} ta</b></div>
-        <div>• Layk bosganlar va mehmonlar: <b>Xira (yopiq)</b></div>
+        <div>• ${isRu ? 'Свайпы:' : 'Svayp qilish:'} <b>${s.free_daily_swipes} ${isRu ? 'шт.' : 'ta'}</b></div>
+        <div>• ${isRu ? 'Супер лайк:' : 'Super layk:'} <b>${s.free_daily_superlikes} ${isRu ? 'шт.' : 'ta'}</b></div>
+        <div>• ${isRu ? 'Лайки и гости:' : 'Layk bosganlar va mehmonlar:'} <b>${isRu ? 'Скрыто (размыто)' : 'Xira (yopiq)'}</b></div>
       </div>
 
       <div class="flex items-center justify-between pt-1">
-        <h2 class="text-lg font-extrabold">👑 Premium obuna</h2>
+        <h2 class="text-lg font-extrabold">${isRu ? '👑 Премиум подписка' : '👑 Premium obuna'}</h2>
         <span class="px-3 py-1 rounded-full text-xs font-bold ${prem ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
-          ${prem ? 'FAOL' : priceText}
+          ${prem ? (isRu ? 'АКТИВНА' : 'FAOL') : priceText}
         </span>
       </div>
 
       <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-1.5 text-xs">
-        <div>✓ Cheksiz svayp qilish</div>
-        <div>✓ Kim layk bosgani va mehmonlarni ko'rish + yozish</div>
-        <div>✓ Qidiruvda anketangiz tepada ketma-ket turishi</div>
-        <div>✓ 24 soatda <b>${s.premium_daily_superlikes} ta</b> Super layk</div>
-        <div>✓ 30s video yuklash va boshqalar videosini ko'rish</div>
-        <div>✓ Oyiga <b>${s.premium_monthly_edits} ta</b> tahrirlash limiti + Premium znachok</div>
+        <div>✓ ${isRu ? 'Безлимитные свайпы' : 'Cheksiz svayp qilish'}</div>
+        <div>✓ ${isRu ? 'Просмотр лайков и гостей + сообщения' : "Kim layk bosgani va mehmonlarni ko'rish + yozish"}</div>
+        <div>✓ ${isRu ? 'Приоритетный показ анкеты вверху поиска' : 'Qidiruvda anketangiz tepada ketma-ket turishi'}</div>
+        <div>✓ ${isRu ? `<b>${s.premium_daily_superlikes}</b> Супер лайка за 24 часа` : `24 soatda <b>${s.premium_daily_superlikes} ta</b> Super layk`}</div>
+        <div>✓ ${isRu ? 'Загрузка видео до 30с и просмотр видео других' : "30s video yuklash va boshqalar videosini ko'rish"}</div>
+        <div>✓ ${isRu ? `До <b>${s.premium_monthly_edits}</b> редактирований в месяц + значок Premium` : `Oyiga <b>${s.premium_monthly_edits} ta</b> tahrirlash limiti + Premium znachok`}</div>
       </div>
 
       ${!prem && !s.is_everything_free ? `
         <button onclick="startPaymeCheckout()" class="w-full py-3.5 rounded-2xl bg-teal-600 text-white font-bold text-sm shadow-sm active:scale-95 transition">
-          💳 Payme orqali Premium sotib olish (${Number(s.premium_price_uzs).toLocaleString()} so'm)
+          ${isRu
+            ? `💳 Купить Premium через Payme (${Number(s.premium_price_uzs).toLocaleString()} сум)`
+            : `💳 Payme orqali Premium sotib olish (${Number(s.premium_price_uzs).toLocaleString()} so'm)`}
         </button>
       ` : ''}
     </div>
@@ -212,6 +230,7 @@ function renderPremiumTab() {
 }
 
 async function startPaymeCheckout() {
+  const isRu = APP_STATE.lang === 'ru';
   const amount = APP_STATE.settings.premium_price_uzs || 45000;
   const { data: payRow } = await sb.from('payments').insert({
     user_id: APP_STATE.profile.id,
@@ -220,21 +239,22 @@ async function startPaymeCheckout() {
     status: 'pending',
   }).select().single();
 
-  openGenericModal('💳 Payme orqali to‘lov', `
+  openGenericModal(isRu ? '💳 Оплата через Payme' : '💳 Payme orqali to‘lov', `
     <div class="space-y-3 text-center">
       <div class="p-4 rounded-2xl bg-[#effaf5] border border-[#dbece4]">
-        <div class="text-xs text-slate-500">To'lov summasi (1 oy Premium)</div>
-        <div class="text-2xl font-extrabold text-teal-700 mt-1">${Number(amount).toLocaleString()} so'm</div>
+        <div class="text-xs text-slate-500">${isRu ? 'Сумма оплаты (1 месяц Premium)' : "To'lov summasi (1 oy Premium)"}</div>
+        <div class="text-2xl font-extrabold text-teal-700 mt-1">${Number(amount).toLocaleString()} ${isRu ? 'сум' : "so'm"}</div>
       </div>
-      <p class="text-xs text-slate-500">Payme Merchant ID ulangandan so'ng bu tugma to'g'ridan-to'g'ri Payme chekiga o'tadi.</p>
+      <p class="text-xs text-slate-500">${isRu ? 'После подключения Payme Merchant ID эта кнопка перенаправит на чек Payme.' : "Payme Merchant ID ulangandan so'ng bu tugma to'g'ridan-to'g'ri Payme chekiga o'tadi."}</p>
       <button onclick="confirmTestPayment('${payRow.id}')" class="w-full py-3 rounded-2xl bg-teal-600 text-white font-bold text-sm">
-        ✅ To'lovni tasdiqlash (Test rejim)
+        ${isRu ? '✅ Подтвердить оплату (Тест)' : "✅ To'lovni tasdiqlash (Test rejim)"}
       </button>
     </div>
   `);
 }
 
 async function confirmTestPayment(paymentId) {
+  const isRu = APP_STATE.lang === 'ru';
   const until = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
   await sb.from('payments').update({ status: 'paid', transaction_id: 'TEST_' + Date.now() }).eq('id', paymentId);
   const { data } = await sb
@@ -247,13 +267,14 @@ async function confirmTestPayment(paymentId) {
   closeGenericModal();
   renderPremiumTab();
   refreshDailyCounts();
-  alert('Tabriklaymiz! Premium obunangiz faollashtirildi.');
+  alert(isRu ? 'Поздравляем! Ваша Premium подписка активирована.' : 'Tabriklaymiz! Premium obunangiz faollashtirildi.');
 }
 
 // --- 3. ADMIN PANEL (TZ 13, 22-bandlar) ---
 async function openAdminPanel() {
+  const isRu = APP_STATE.lang === 'ru';
   if (!APP_STATE.profile?.is_admin) return;
-  openGenericModal('🛡️ Admin Panel', '<div class="text-center py-6 text-slate-400">Yuklanmoqda...</div>');
+  openGenericModal(isRu ? '🛡️ Админ-панель' : '🛡️ Admin Panel', `<div class="text-center py-6 text-slate-400">${isRu ? 'Загрузка...' : 'Yuklanmoqda...'}</div>`);
 
   const fiveMinAgo = new Date(Date.now() - 5 * 60000).toISOString();
   const [{ data: users }, { data: payments }, { data: feedbacks }, { data: reports }] = await Promise.all([
@@ -272,31 +293,31 @@ async function openAdminPanel() {
   const html = `
     <div class="space-y-4">
       <div class="grid grid-cols-2 gap-2 text-center">
-        <div class="p-3 rounded-2xl bg-[#effaf5] border border-[#dbece4]"><div class="text-lg font-extrabold">${allUsers.length}</div><div class="text-[11px] text-slate-500">Jami a'zolar</div></div>
-        <div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200"><div class="text-lg font-extrabold text-emerald-700">${onlineCount}</div><div class="text-[11px] text-emerald-700">Hozir onlayn</div></div>
-        <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200"><div class="text-lg font-extrabold text-amber-700">${premCount}</div><div class="text-[11px] text-amber-700">Premiumlar</div></div>
-        <div class="p-3 rounded-2xl bg-teal-50 border border-teal-200"><div class="text-lg font-extrabold text-teal-800">${Number(totalRevenue).toLocaleString()}</div><div class="text-[11px] text-teal-700">Tushum (so'm)</div></div>
+        <div class="p-3 rounded-2xl bg-[#effaf5] border border-[#dbece4]"><div class="text-lg font-extrabold">${allUsers.length}</div><div class="text-[11px] text-slate-500">${isRu ? 'Всего пользователей' : "Jami a'zolar"}</div></div>
+        <div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200"><div class="text-lg font-extrabold text-emerald-700">${onlineCount}</div><div class="text-[11px] text-emerald-700">${isRu ? 'Сейчас онлайн' : 'Hozir onlayn'}</div></div>
+        <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200"><div class="text-lg font-extrabold text-amber-700">${premCount}</div><div class="text-[11px] text-amber-700">${isRu ? 'Премиум' : 'Premiumlar'}</div></div>
+        <div class="p-3 rounded-2xl bg-teal-50 border border-teal-200"><div class="text-lg font-extrabold text-teal-800">${Number(totalRevenue).toLocaleString()}</div><div class="text-[11px] text-teal-700">${isRu ? 'Доход (сум)' : "Tushum (so'm)"}</div></div>
       </div>
 
       <div class="p-3.5 rounded-2xl bg-[#effaf5] border border-[#dbece4] space-y-2">
-        <div class="font-bold text-xs text-teal-900">⚙️ Narx, limitlar va Admin kontaktlari</div>
+        <div class="font-bold text-xs text-teal-900">${isRu ? '⚙️ Цены, лимиты и контакты админа' : '⚙️ Narx, limitlar va Admin kontaktlari'}</div>
         <div class="grid grid-cols-2 gap-2 text-xs">
-          <div><label class="text-[10px]">Premium narx (so'm)</label><input id="adm-price" type="number" value="${s.premium_price_uzs}" class="w-full bg-white border rounded-xl px-2 py-1.5" /></div>
-          <div><label class="text-[10px]">Bepul svayp (24s)</label><input id="adm-swipes" type="number" value="${s.free_daily_swipes}" class="w-full bg-white border rounded-xl px-2 py-1.5" /></div>
-          <div><label class="text-[10px]">Bepul superlayk</label><input id="adm-free-sup" type="number" value="${s.free_daily_superlikes}" class="w-full bg-white border rounded-xl px-2 py-1.5" /></div>
-          <div><label class="text-[10px]">Premium superlayk</label><input id="adm-prem-sup" type="number" value="${s.premium_daily_superlikes}" class="w-full bg-white border rounded-xl px-2 py-1.5" /></div>
-          <div><label class="text-[10px]">Admin Telegram</label><input id="adm-tg" type="text" value="${s.admin_telegram || ''}" class="w-full bg-white border rounded-xl px-2 py-1.5" /></div>
-          <div><label class="text-[10px]">Admin Telefon</label><input id="adm-phone" type="text" value="${s.admin_phone || ''}" class="w-full bg-white border rounded-xl px-2 py-1.5" /></div>
+          <div><label class="text-[10px]">${isRu ? 'Цена Premium (сум)' : "Premium narx (so'm)"}</label><input id="adm-price" type="number" value="${s.premium_price_uzs}" class="w-full bg-white border rounded-xl px-2 py-1.5" /></div>
+          <div><label class="text-[10px]">${isRu ? 'Бесплатные свайпы (24ч)' : 'Bepul svayp (24s)'}</label><input id="adm-swipes" type="number" value="${s.free_daily_swipes}" class="w-full bg-white border rounded-xl px-2 py-1.5" /></div>
+          <div><label class="text-[10px]">${isRu ? 'Бесплатный суперлайк' : 'Bepul superlayk'}</label><input id="adm-free-sup" type="number" value="${s.free_daily_superlikes}" class="w-full bg-white border rounded-xl px-2 py-1.5" /></div>
+          <div><label class="text-[10px]">${isRu ? 'Premium суперлайк' : 'Premium superlayk'}</label><input id="adm-prem-sup" type="number" value="${s.premium_daily_superlikes}" class="w-full bg-white border rounded-xl px-2 py-1.5" /></div>
+          <div><label class="text-[10px]">${isRu ? 'Telegram админа' : 'Admin Telegram'}</label><input id="adm-tg" type="text" value="${s.admin_telegram || ''}" class="w-full bg-white border rounded-xl px-2 py-1.5" /></div>
+          <div><label class="text-[10px]">${isRu ? 'Телефон админа' : 'Admin Telefon'}</label><input id="adm-phone" type="text" value="${s.admin_phone || ''}" class="w-full bg-white border rounded-xl px-2 py-1.5" /></div>
         </div>
         <label class="flex items-center gap-2 text-xs font-semibold pt-1">
           <input id="adm-free-all" type="checkbox" ${s.is_everything_free ? 'checked' : ''} class="w-4 h-4 accent-teal-600" />
-          Hammasini bepul qilish (Aksiya)
+          ${isRu ? 'Сделать всё бесплатным (Акция)' : 'Hammasini bepul qilish (Aksiya)'}
         </label>
-        <button onclick="saveAdminSettings()" class="w-full py-2 rounded-xl bg-teal-600 text-white font-bold text-xs">Sozlamalarni saqlash</button>
+        <button onclick="saveAdminSettings()" class="w-full py-2 rounded-xl bg-teal-600 text-white font-bold text-xs">${isRu ? 'Сохранить настройки' : 'Sozlamalarni saqlash'}</button>
       </div>
 
       <div class="space-y-2">
-        <div class="font-bold text-xs">👥 Foydalanuvchilar (${allUsers.length})</div>
+        <div class="font-bold text-xs">${isRu ? '👥 Пользователи' : '👥 Foydalanuvchilar'} (${allUsers.length})</div>
         ${allUsers.map(u => `
           <div class="p-2.5 rounded-2xl bg-white border border-[#dbece4] flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0 cursor-pointer" onclick='openUserProfileModal("${u.id}")'>
@@ -316,17 +337,18 @@ async function openAdminPanel() {
       </div>
 
       <div class="space-y-1.5">
-        <div class="font-bold text-xs">💬 Fikrlar (${(feedbacks || []).length}) & 🚩 Shikoyatlar (${(reports || []).length})</div>
+        <div class="font-bold text-xs">${isRu ? '💬 Отзывы' : '💬 Fikrlar'} (${(feedbacks || []).length}) & ${isRu ? '🚩 Жалобы' : '🚩 Shikoyatlar'} (${(reports || []).length})</div>
         ${(feedbacks || []).map(f => `<div class="p-2 rounded-xl bg-slate-50 text-xs border">💬 ${escapeHtml(f.message)}</div>`).join('')}
         ${(reports || []).map(r => `<div class="p-2 rounded-xl bg-rose-50 text-xs border border-rose-200">🚩 ${escapeHtml(r.reason)}</div>`).join('')}
       </div>
     </div>
   `;
 
-  openGenericModal('🛡️ Admin Panel', html);
+  openGenericModal(isRu ? '🛡️ Админ-панель' : '🛡️ Admin Panel', html);
 }
 
 async function saveAdminSettings() {
+  const isRu = APP_STATE.lang === 'ru';
   const payload = {
     premium_price_uzs: parseInt(document.getElementById('adm-price').value, 10) || 45000,
     free_daily_swipes: parseInt(document.getElementById('adm-swipes').value, 10) || 10,
@@ -338,7 +360,7 @@ async function saveAdminSettings() {
   };
   const { data } = await sb.from('app_settings').update(payload).eq('id', 1).select().single();
   if (data) APP_STATE.settings = data;
-  alert('Sozlamalar yangilandi!');
+  alert(isRu ? 'Настройки обновлены!' : 'Sozlamalar yangilandi!');
 }
 
 async function adminTogglePremium(userId, state) {
@@ -353,7 +375,8 @@ async function adminToggleBlock(userId, state) {
 }
 
 async function adminDeleteUser(userId) {
-  if (!confirm("Bu foydalanuvchini o'chirasizmi?")) return;
+  const isRu = APP_STATE.lang === 'ru';
+  if (!confirm(isRu ? 'Удалить этого пользователя?' : "Bu foydalanuvchini o'chirasizmi?")) return;
   await sb.from('profiles').delete().eq('id', userId);
   openAdminPanel();
 }
