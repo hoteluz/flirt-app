@@ -91,27 +91,27 @@ async function enterApp() {
   document.getElementById('app-shell').classList.remove('hidden');
   initDiscoverFilters();
 
-  if (!APP_STATE.profile) {
-    openEditProfileForm(false);
-    return;
+  if (APP_STATE.profile) {
+    await refreshDailyCounts();
+    if (typeof subscribeRealtime === 'function') subscribeRealtime();
+    if (typeof refreshNotificationBadges === 'function') refreshNotificationBadges();
+    switchTab('discover');
+  } else {
+    switchTab('discover');
   }
-
-  await refreshDailyCounts();
-  if (typeof subscribeRealtime === 'function') subscribeRealtime();
-  if (typeof refreshNotificationBadges === 'function') refreshNotificationBadges();
-  switchTab('discover');
 }
 
 function switchTab(tab) {
-  if (!APP_STATE.profile) {
-    openEditProfileForm(false);
-    return;
-  }
   APP_STATE.activeTab = tab;
   ['discover', 'likes', 'chat', 'profile', 'edit-profile', 'premium'].forEach(v => {
     document.getElementById(`view-${v}`).classList.add('hidden');
   });
-  document.getElementById(`view-${tab}`).classList.remove('hidden');
+
+  if (tab === 'profile' && !APP_STATE.profile) {
+    openEditProfileForm(false);
+  } else {
+    document.getElementById(`view-${tab}`).classList.remove('hidden');
+  }
 
   document.querySelectorAll('.nav-btn').forEach(btn => {
     const isAct = btn.dataset.tab === tab;
@@ -122,11 +122,33 @@ function switchTab(tab) {
 }
 
 function renderActiveTab() {
-  if (APP_STATE.activeTab === 'discover') applyDiscoverFilters();
-  else if (APP_STATE.activeTab === 'likes' && typeof renderLikesTab === 'function') renderLikesTab();
-  else if (APP_STATE.activeTab === 'chat' && typeof renderChatTab === 'function') renderChatTab();
-  else if (APP_STATE.activeTab === 'profile' && typeof renderProfileTab === 'function') renderProfileTab();
-  else if (APP_STATE.activeTab === 'premium' && typeof renderPremiumTab === 'function') renderPremiumTab();
+  if (APP_STATE.activeTab === 'discover') {
+    applyDiscoverFilters();
+  } else if (APP_STATE.activeTab === 'likes') {
+    if (!APP_STATE.profile) {
+      document.getElementById('likes-list').innerHTML = `
+        <div class="bg-white rounded-2xl p-6 text-center border border-[#dbece4] space-y-3">
+          <p class="text-sm text-slate-600">Layklarni ko'rish uchun avval anketangizni to'ldiring.</p>
+          <button onclick="openEditProfileForm(false)" class="px-4 py-2.5 rounded-xl bg-teal-600 text-white text-xs font-bold">Anketa to'ldirish</button>
+        </div>`;
+      return;
+    }
+    if (typeof renderLikesTab === 'function') renderLikesTab();
+  } else if (APP_STATE.activeTab === 'chat') {
+    if (!APP_STATE.profile) {
+      document.getElementById('chat-conversations').innerHTML = `
+        <div class="bg-white rounded-2xl p-6 text-center border border-[#dbece4] space-y-3">
+          <p class="text-sm text-slate-600">Chatdan foydalanish uchun avval anketangizni to'ldiring.</p>
+          <button onclick="openEditProfileForm(false)" class="px-4 py-2.5 rounded-xl bg-teal-600 text-white text-xs font-bold">Anketa to'ldirish</button>
+        </div>`;
+      return;
+    }
+    if (typeof renderChatTab === 'function') renderChatTab();
+  } else if (APP_STATE.activeTab === 'profile') {
+    if (APP_STATE.profile && typeof renderProfileTab === 'function') renderProfileTab();
+  } else if (APP_STATE.activeTab === 'premium') {
+    if (typeof renderPremiumTab === 'function') renderPremiumTab();
+  }
 }
 
 // --- RO'YXATDAN O'TISH VA TAHRIRLASH ---
@@ -368,6 +390,7 @@ async function saveProfileForm() {
 
   APP_STATE.profile = data;
   await refreshDailyCounts();
+  if (typeof subscribeRealtime === 'function') subscribeRealtime();
   switchTab('discover');
 }
 
@@ -430,13 +453,15 @@ async function refreshDailyCounts() {
 }
 
 async function applyDiscoverFilters() {
-  if (!APP_STATE.profile) return;
   const container = document.getElementById('discover-card-container');
   container.innerHTML = `<div class="bg-white rounded-3xl p-8 text-center text-slate-400 border border-[#dbece4]">${t('loading')}</div>`;
 
-  const { data: swiped } = await sb.from('swipes').select('target_id').eq('swiper_id', APP_STATE.profile.id);
-  const { data: blocked } = await sb.from('blocks').select('blocked_id').eq('blocker_id', APP_STATE.profile.id);
-  const excludeIds = new Set([APP_STATE.profile.id, ...(swiped || []).map(x => x.target_id), ...(blocked || []).map(x => x.blocked_id)]);
+  let excludeIds = new Set();
+  if (APP_STATE.profile) {
+    const { data: swiped } = await sb.from('swipes').select('target_id').eq('swiper_id', APP_STATE.profile.id);
+    const { data: blocked } = await sb.from('blocks').select('blocked_id').eq('blocker_id', APP_STATE.profile.id);
+    excludeIds = new Set([APP_STATE.profile.id, ...(swiped || []).map(x => x.target_id), ...(blocked || []).map(x => x.blocked_id)]);
+  }
 
   let query = sb
     .from('profiles')
@@ -484,8 +509,9 @@ function renderDiscoverCard() {
   const isOnline = statusText === t('online');
   const canWatchVideo = user.video_url && isUserPremium(APP_STATE.profile);
 
-  // Profil ko'rilganini yozib qo'yamiz (mehmon)
-  sb.from('profile_views').insert({ viewer_id: APP_STATE.profile.id, viewed_id: user.id }).then(() => {});
+  if (APP_STATE.profile) {
+    sb.from('profile_views').insert({ viewer_id: APP_STATE.profile.id, viewed_id: user.id }).then(() => {});
+  }
 
   container.innerHTML = `
     <div id="swipe-card-el" class="bg-white rounded-3xl overflow-hidden border border-[#dbece4] shadow-sm">
@@ -552,7 +578,6 @@ function renderDiscoverCard() {
     </div>
   `;
 
-  // Sensor svayp (chap/o'ng)
   const cardEl = document.getElementById('swipe-card-el');
   let startX = 0;
   cardEl.addEventListener('touchstart', e => { startX = e.touches[0].clientX; }, { passive: true });
@@ -571,6 +596,11 @@ function stepCardPhoto(dir) {
 }
 
 async function handleSwipe(action) {
+  if (!APP_STATE.profile) {
+    alert('Layk bosish uchun avval anketangizni to‘ldiring!');
+    openEditProfileForm(false);
+    return;
+  }
   const user = APP_STATE.discoverList[APP_STATE.discoverIndex];
   if (!user) return;
   const prem = isUserPremium(APP_STATE.profile);
@@ -629,6 +659,11 @@ function startChatFromMatch() {
 }
 
 async function openDirectMessageFromCard(targetId) {
+  if (!APP_STATE.profile) {
+    alert('Xabar yozish uchun avval anketangizni to‘ldiring!');
+    openEditProfileForm(false);
+    return;
+  }
   const user = APP_STATE.discoverList.find(u => u.id === targetId);
   if (!user) return;
   const { data: match } = await sb
@@ -680,6 +715,7 @@ function closeGenericModal() {
 }
 
 function openReportBlockModal(userId, name) {
+  if (!APP_STATE.profile) return alert('Avval anketangizni to‘ldiring!');
   openGenericModal(`🚩 ${name}`, `
     <div class="space-y-3">
       <textarea id="report-reason" rows="3" placeholder="Shikoyat sababini yozing..." class="w-full bg-[#effaf5] border border-[#dbece4] rounded-2xl p-3 text-sm outline-none"></textarea>
