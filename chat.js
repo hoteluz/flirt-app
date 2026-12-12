@@ -12,6 +12,9 @@ let chatResizeObserver = null;
 let flirtAudioCtx = null;
 let chatLiveSyncTimer = null;
 let presenceTimer = null;
+let badgeSyncTimer = null;
+let lastChatBadgeCount = -1;
+let lastNotifBadgeCount = -1;
 
 function unlockNotifAudio() {
   try {
@@ -99,11 +102,16 @@ function updatePartnerStatusUi(lastSeenAt) {
 function updateVideoMenuLabel() {
   const menu = document.getElementById('chat-media-menu');
   if (!menu) return;
-  menu.querySelectorAll('span, label, button').forEach(el => {
-    if (el.textContent && el.textContent.includes('10s')) {
-      el.textContent = el.textContent.replace('10s', '20s');
-    }
-  });
+  const walk = (el) => {
+    el.childNodes.forEach(node => {
+      if (node.nodeType === 3 && node.nodeValue && node.nodeValue.includes('10s')) {
+        node.nodeValue = node.nodeValue.replace('10s', '20s');
+      } else if (node.nodeType === 1) {
+        walk(node);
+      }
+    });
+  };
+  walk(menu);
 }
 
 function forceVideoUnmute(v) {
@@ -535,6 +543,7 @@ function buildChatBubbleHtml(m) {
     content = `
       <div class="space-y-1" onclick="event.stopPropagation()">
         <audio src="${m.media_url}" controls preload="metadata"
+          onplay="this.muted=false;this.volume=1;"
           onloadedmetadata="const d=this.parentElement.querySelector('.voice-dur');if(d)d.textContent=formatVoiceDur(this.duration);"
           class="w-52 h-9"></audio>
         <div class="flex items-center justify-between text-[10px] opacity-85 px-1">
@@ -945,6 +954,12 @@ function subscribeRealtime() {
     }, 30000);
   }
 
+  if (!badgeSyncTimer) {
+    badgeSyncTimer = setInterval(() => {
+      refreshNotificationBadges();
+    }, 5000);
+  }
+
   APP_STATE.realtimeChannel = sb.channel('flirt-realtime')
     .on('broadcast', { event: 'typing' }, ({ payload }) => {
       if (payload?.to === myId && APP_STATE.activeChatPartner?.id === payload.from) {
@@ -1025,6 +1040,12 @@ async function refreshNotificationBadges() {
   const newLikesCount = (newLikesData || []).filter(l => !matchedIds.has(l.swiper_id)).length;
   const newMatchesCount = (newMatches || []).length;
   const notifTotal = newLikesCount + (newViews || 0) + unreadAdminCount + newMatchesCount;
+
+  if ((lastChatBadgeCount >= 0 && chatTotal > lastChatBadgeCount) || (lastNotifBadgeCount >= 0 && notifTotal > lastNotifBadgeCount)) {
+    playNotifSound('Flirt', APP_STATE.lang === 'ru' ? 'Новое уведомление' : 'Yangi bildirishnoma');
+  }
+  lastChatBadgeCount = chatTotal;
+  lastNotifBadgeCount = notifTotal;
 
   const chatBadge = document.getElementById('nav-chat-badge');
   const notifBadge = document.getElementById('notif-badge');
