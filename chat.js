@@ -6,25 +6,59 @@ let typingTimer = null;
 let lastTypingSent = 0;
 let chatPinBottomUntil = 0;
 let chatResizeObserver = null;
+let flirtAudioCtx = null;
 
-function playNotifSound() {
+function unlockNotifAudio() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    [660, 880].forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + i * 0.11);
-      gain.gain.setValueAtTime(0.12, now + i * 0.11);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.11 + 0.2);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + i * 0.11);
-      osc.stop(now + i * 0.11 + 0.21);
-    });
+    if (AudioCtx) {
+      if (!flirtAudioCtx) flirtAudioCtx = new AudioCtx();
+      if (flirtAudioCtx.state === 'suspended') {
+        flirtAudioCtx.resume().catch(() => {});
+      }
+    }
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
+  } catch (e) {}
+}
+
+document.addEventListener('touchstart', unlockNotifAudio, { passive: true });
+document.addEventListener('click', unlockNotifAudio, { passive: true });
+
+function playNotifSound(pushTitle, pushBody) {
+  try {
+    window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred('success');
+    if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
+  } catch (e) {}
+
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) {
+      if (!flirtAudioCtx) flirtAudioCtx = new AudioCtx();
+      if (flirtAudioCtx.state === 'suspended') {
+        flirtAudioCtx.resume().catch(() => {});
+      }
+      const now = flirtAudioCtx.currentTime;
+      [660, 880].forEach((freq, i) => {
+        const osc = flirtAudioCtx.createOscillator();
+        const gain = flirtAudioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + i * 0.11);
+        gain.gain.setValueAtTime(0.18, now + i * 0.11);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.11 + 0.22);
+        osc.connect(gain);
+        gain.connect(flirtAudioCtx.destination);
+        osc.start(now + i * 0.11);
+        osc.stop(now + i * 0.11 + 0.23);
+      });
+    }
+  } catch (e) {}
+
+  try {
+    if (pushTitle && document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      new Notification(pushTitle, { body: pushBody || '' });
+    }
   } catch (e) {}
 }
 
@@ -687,7 +721,8 @@ function subscribeRealtime() {
       }
     })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `receiver_id=eq.${myId}` }, async payload => {
-      playNotifSound();
+      const isRu = APP_STATE.lang === 'ru';
+      playNotifSound('Flirt', payload.new?.text || (isRu ? 'Новое сообщение' : 'Yangi xabar'));
       if (APP_STATE.activeTab === 'chat' && APP_STATE.activeChatPartner?.id === payload.new?.sender_id) {
         await sb.from('messages').update({ is_read: true }).eq('id', payload.new.id);
         loadChatMessages();
@@ -704,12 +739,14 @@ function subscribeRealtime() {
     })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'swipes', filter: `target_id=eq.${myId}` }, payload => {
       if (payload.new?.action === 'like' || payload.new?.action === 'superlike') {
-        playNotifSound();
+        const isRu = APP_STATE.lang === 'ru';
+        playNotifSound('Flirt', isRu ? '❤️ Вам поставили лайк!' : '❤️ Sizga yangi layk!');
         refreshNotificationBadges();
       }
     })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'profile_views', filter: `viewed_id=eq.${myId}` }, () => {
-      playNotifSound();
+      const isRu = APP_STATE.lang === 'ru';
+      playNotifSound('Flirt', isRu ? '👀 Новый гость в профиле!' : '👀 Profilingizga mehmon kirdi!');
       refreshNotificationBadges();
     })
     .subscribe();
