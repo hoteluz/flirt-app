@@ -208,7 +208,6 @@ function openEditProfileForm(isEdit) {
     document.getElementById('reg-weight').value = p.weight_kg || '';
     document.getElementById('reg-interests').value = (p.interests || []).join(', ');
     document.getElementById('reg-bio').value = p.bio || '';
-    document.getElementById('reg-private').checked = !!p.is_private;
     APP_STATE.selectedGoals = [...(p.goals || [])];
     APP_STATE.uploadedPhotos = [...(p.photos || [])];
     APP_STATE.uploadedVideo = p.video_url || '';
@@ -389,7 +388,7 @@ async function saveProfileForm() {
     goals: APP_STATE.selectedGoals,
     interests,
     bio: document.getElementById('reg-bio').value.trim(),
-    is_private: document.getElementById('reg-private').checked,
+    is_private: false,
     photos: APP_STATE.uploadedPhotos,
     video_url: APP_STATE.uploadedVideo || null,
     edit_count_month: editCount,
@@ -544,8 +543,8 @@ function renderDiscoverCard() {
     <div id="swipe-card-el" class="bg-white rounded-3xl overflow-hidden border border-[#dbece4] shadow-sm">
       <div class="relative h-[380px] bg-slate-900">
         <img src="${photos[pIdx]}" onclick="openLightbox(${JSON.stringify(photos).replace(/"/g, '&quot;')}, ${pIdx})"
-          class="w-full h-full object-cover cursor-pointer ${user.is_private ? 'no-save' : ''}"
-          oncontextmenu="return ${!user.is_private}" />
+          class="w-full h-full object-cover cursor-pointer no-save"
+          oncontextmenu="return false" />
 
         <div class="absolute top-3 left-3 bg-slate-950/75 text-white text-xs font-bold px-3 py-1 rounded-full backdrop-blur">
           ${t('compatibility')}: ${comp}%
@@ -560,7 +559,6 @@ function renderDiscoverCard() {
           <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${isOnline ? 'bg-emerald-500 text-white' : 'bg-slate-900/75 text-white'}">
             ● ${statusText}
           </span>
-          ${user.is_private ? `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-500 text-white">🔒 Yopiq anketa</span>` : ''}
         </div>
       </div>
 
