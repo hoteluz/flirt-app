@@ -16,6 +16,23 @@ let ADMIN_CACHE = {
   previewObuna: false
 };
 
+function adminToast(msg, isError) {
+  if (typeof window.showToast === 'function') {
+    window.showToast(msg);
+    return;
+  }
+  const old = document.getElementById('flirt-admin-toast');
+  if (old) old.remove();
+  const el = document.createElement('div');
+  el.id = 'flirt-admin-toast';
+  el.className = `fixed top-4 left-1/2 -translate-x-1/2 z-[99999] px-4 py-2.5 rounded-2xl text-xs font-extrabold text-white shadow-lg ${
+    isError ? 'bg-rose-600' : 'bg-teal-700'
+  }`;
+  el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
 function isCurrentUserAdmin(profile) {
   const p = profile || (typeof APP_STATE !== 'undefined' ? APP_STATE.profile : null);
   const tgId = window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
@@ -71,12 +88,14 @@ function ensureAdminState() {
   return true;
 }
 
+let _savedOrigRenderPremium = null;
+
 function hookAdminOverrides() {
   if (typeof window.renderPremiumTab === 'function' && !window.renderPremiumTab._isAdminHooked) {
-    const orig = window.renderPremiumTab;
+    _savedOrigRenderPremium = window.renderPremiumTab;
     const wrapped = function () {
       if (!ensureAdminState() || ADMIN_CACHE.previewObuna) {
-        return orig.apply(this, arguments);
+        if (_savedOrigRenderPremium) return _savedOrigRenderPremium.apply(this, arguments);
       }
       return renderAdminDashboardPage();
     };
@@ -84,6 +103,9 @@ function hookAdminOverrides() {
     window.renderPremiumTab = wrapped;
   } else if (typeof window.renderPremiumTab !== 'function') {
     const fallbackWrapped = function () {
+      if (ADMIN_CACHE.previewObuna && _savedOrigRenderPremium) {
+        return _savedOrigRenderPremium.apply(this, arguments);
+      }
       return renderAdminDashboardPage();
     };
     fallbackWrapped._isAdminHooked = true;
@@ -105,10 +127,27 @@ function hookAdminOverrides() {
   }
 }
 
-function toggleAdminObunaPreview() {
+window.toggleAdminObunaPreview = function () {
   ADMIN_CACHE.previewObuna = !ADMIN_CACHE.previewObuna;
-  window.renderPremiumTab();
-}
+  if (ADMIN_CACHE.previewObuna && _savedOrigRenderPremium) {
+    _savedOrigRenderPremium();
+    const container = document.getElementById('view-premium');
+    if (container && !document.getElementById('back-to-admin-banner')) {
+      const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
+      const banner = document.createElement('div');
+      banner.id = 'back-to-admin-banner';
+      banner.className = 'px-4 pt-3';
+      banner.innerHTML = `
+        <button onclick="toggleAdminObunaPreview()" class="w-full py-2.5 rounded-2xl bg-teal-700 text-white text-xs font-extrabold shadow-sm">
+          ← 🛡️ ${isRu ? 'Вернуться в Админ-панель' : 'Admin panelga qaytish'}
+        </button>
+      `;
+      container.prepend(banner);
+    }
+  } else {
+    renderAdminDashboardPage();
+  }
+};
 
 async function renderAdminDashboardPage() {
   const container = document.getElementById('view-premium');
@@ -123,11 +162,11 @@ async function renderAdminDashboardPage() {
           <div class="text-base font-extrabold">🛡️ ${isRu ? 'Админ-панель' : 'Admin Panel'}</div>
           <div class="text-[11px] text-teal-100">${isRu ? 'Управление приложением Flirt' : 'Flirt ilovasini boshqarish'}</div>
         </div>
-        <div class="flex items-center gap-1.5">
-          <button onclick="toggleAdminObunaPreview()" class="px-2.5 py-1.5 rounded-xl bg-white/15 text-xs font-bold">
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" onclick="toggleAdminObunaPreview()" class="px-2.5 py-1.5 rounded-xl bg-white/20 active:scale-95 text-xs font-bold">
             👑 ${isRu ? 'Тарифы' : 'Obuna'}
           </button>
-          <button onclick="loadAdminDashboardData(true)" class="px-2.5 py-1.5 rounded-xl bg-white text-teal-800 text-xs font-extrabold">
+          <button id="admin-refresh-btn" type="button" onclick="loadAdminDashboardData(true)" class="px-2.5 py-1.5 rounded-xl bg-white text-teal-800 active:scale-95 text-xs font-extrabold">
             ↻ ${isRu ? 'Обновить' : 'Yangilash'}
           </button>
         </div>
@@ -144,18 +183,25 @@ async function renderAdminDashboardPage() {
   await loadAdminDashboardData(false);
 }
 
-async function loadAdminDashboardData(forceToast) {
+window.loadAdminDashboardData = async function (forceToast) {
   const body = document.getElementById('admin-dashboard-body');
+  const refBtn = document.getElementById('admin-refresh-btn');
   if (!body || typeof sb === 'undefined') return;
   const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
 
+  if (refBtn) {
+    refBtn.disabled = true;
+    refBtn.textContent = '⏳ ...';
+  }
+
   try {
-    const [usersRes, payRes, fbRes, adminMsgRes, repRes] = await Promise.allSettled([
+    const [usersRes, payRes, fbRes, adminMsgRes, repRes, settingsRes] = await Promise.allSettled([
       sb.from('profiles').select('*').order('created_at', { ascending: false }).limit(300),
-      sb.from('payments').select('*').order('created_at', { ascending: false }).limit(100),
+      sb.from('payments').select('*').order('created_at', { ascending: false }).limit(300),
       sb.from('feedbacks').select('*').order('created_at', { ascending: false }).limit(100),
       sb.from('admin_messages').select('*').order('created_at', { ascending: false }).limit(100),
-      sb.from('reports').select('*').order('created_at', { ascending: false }).limit(100)
+      sb.from('reports').select('*').order('created_at', { ascending: false }).limit(100),
+      sb.from('app_settings').select('*').limit(1).maybeSingle()
     ]);
 
     ADMIN_CACHE.users =
@@ -169,20 +215,25 @@ async function loadAdminDashboardData(forceToast) {
     ADMIN_CACHE.reports =
       repRes.status === 'fulfilled' && Array.isArray(repRes.value.data) ? repRes.value.data : [];
 
+    if (settingsRes.status === 'fulfilled' && settingsRes.value.data && typeof APP_STATE !== 'undefined') {
+      APP_STATE.settings = { ...(APP_STATE.settings || {}), ...settingsRes.value.data };
+    }
+
     syncAdminNavTab();
     renderAdminDashboardBody();
-    if (forceToast && typeof showToast === 'function') {
-      showToast(isRu ? 'Данные обновлены' : "Ma'lumotlar yangilandi");
+    if (forceToast) {
+      adminToast(isRu ? 'Данные обновлены ✓' : "Ma'lumotlar yangilandi ✓");
     }
   } catch (err) {
     console.error('Admin load error:', err);
-    body.innerHTML = `
-      <div class="bg-rose-50 border border-rose-200 text-rose-700 rounded-3xl p-4 text-sm">
-        ${isRu ? 'Ошибка загрузки:' : 'Yuklashda xatolik:'} ${err?.message || err}
-      </div>
-    `;
+    adminToast((isRu ? 'Ошибка: ' : 'Xatolik: ') + (err?.message || err), true);
+  } finally {
+    if (refBtn) {
+      refBtn.disabled = false;
+      refBtn.innerHTML = `↻ ${isRu ? 'Обновить' : 'Yangilash'}`;
+    }
   }
-}
+};
 
 function isAdminUserOnline(u) {
   if (!u?.last_seen_at) return false;
@@ -195,6 +246,46 @@ function isAdminUserPremium(u) {
   return !!(u.is_premium && (!u.premium_until || new Date(u.premium_until) > new Date()));
 }
 
+function getSettingKey(regex, fallback) {
+  const s = (typeof APP_STATE !== 'undefined' && APP_STATE.settings) || {};
+  return Object.keys(s).find(k => regex.test(k)) || fallback;
+}
+
+function getPaymentTotals() {
+  const now = new Date();
+  const todayY = now.getFullYear();
+  const todayM = now.getMonth();
+  const todayD = now.getDate();
+
+  let total = 0;
+  let monthly = 0;
+  let daily = 0;
+
+  ADMIN_CACHE.payments.forEach(p => {
+    const status = String(p.status || '').toLowerCase();
+    const isRejected = /cancel|fail|reject|error/.test(status);
+    if (isRejected) return;
+    const isPaid = !status || /paid|success|completed|active|approved|done/.test(status);
+    if (!isPaid) return;
+
+    const amt = Number(p.amount ?? p.amount_uzs ?? p.sum ?? 0);
+    if (!amt || isNaN(amt)) return;
+
+    total += amt;
+    if (p.created_at) {
+      const d = new Date(p.created_at);
+      if (d.getFullYear() === todayY && d.getMonth() === todayM) {
+        monthly += amt;
+        if (d.getDate() === todayD) {
+          daily += amt;
+        }
+      }
+    }
+  });
+
+  return { total, monthly, daily };
+}
+
 function renderAdminDashboardBody() {
   const body = document.getElementById('admin-dashboard-body');
   if (!body) return;
@@ -204,9 +295,19 @@ function renderAdminDashboardBody() {
   const totalUsers = users.length;
   const onlineCount = users.filter(isAdminUserOnline).length;
   const premCount = users.filter(isAdminUserPremium).length;
-  const blockedCount = users.filter(u => !!u.is_blocked).length;
   const inboxCount = ADMIN_CACHE.adminMessages.length + ADMIN_CACHE.feedbacks.length;
-  const currentPrice = Number(APP_STATE?.settings?.premium_price_uzs || 45000);
+
+  const s = (typeof APP_STATE !== 'undefined' && APP_STATE.settings) || {};
+  const currentPrice = Number(s.premium_price_uzs || 45000);
+  const swipeKey = getSettingKey(/swipe/i, 'free_daily_swipes');
+  const superKey = getSettingKey(/super/i, 'free_daily_super_likes');
+  const phoneKey = getSettingKey(/phone|tel/i, 'admin_phone');
+  const tgKey = getSettingKey(/telegram|tg/i, 'admin_telegram');
+
+  const freeSwipes = Number(s[swipeKey] ?? 10);
+  const freeSuper = Number(s[superKey] ?? 1);
+  const adminPhone = s[phoneKey] || '';
+  const adminTg = s[tgKey] || '';
 
   body.innerHTML = `
     <div class="grid grid-cols-2 gap-2.5">
@@ -216,21 +317,57 @@ function renderAdminDashboardBody() {
         <div class="text-[11px] font-bold text-emerald-600 mt-0.5">● ${isRu ? 'Онлайн:' : 'Onlayn:'} ${onlineCount}</div>
       </div>
       <div class="bg-white rounded-2xl p-3.5 border border-[#dbece4] shadow-sm">
-        <div class="text-[11px] text-slate-500 font-semibold">${isRu ? 'Подписки и бан' : 'Obuna va bloklar'}</div>
+        <div class="text-[11px] text-slate-500 font-semibold">${isRu ? 'Premium подписки' : 'Premium obunalar'}</div>
         <div class="text-xl font-extrabold text-amber-600 mt-0.5">👑 ${premCount}</div>
-        <div class="text-[11px] font-bold text-rose-600 mt-0.5">🚫 ${isRu ? 'Заблокировано:' : 'Bloklangan:'} ${blockedCount}</div>
+        <div class="text-[11px] font-bold text-teal-700 mt-0.5">💳 ${isRu ? 'Платежей:' : "To'lovlar:"} ${ADMIN_CACHE.payments.length}</div>
       </div>
     </div>
 
-    <div class="bg-white rounded-3xl p-4 border border-[#dbece4] shadow-sm space-y-2">
+    <div class="bg-white rounded-3xl p-4 border border-[#dbece4] shadow-sm space-y-2.5">
       <div class="text-xs font-extrabold text-slate-800">⚙️ ${isRu ? 'Цена Premium (сум / мес)' : "Premium narxi (so'm / oy)"}</div>
-      <div class="flex gap-2">
-        <input id="admin-prem-price-input" type="number" value="${currentPrice}"
-          class="flex-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm font-bold outline-none" />
-        <button onclick="saveAdminPremiumPrice()" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-extrabold">
-          ${isRu ? 'Сохранить' : 'Saqlash'}
-        </button>
+      <input id="admin-prem-price-input" type="number" value="${currentPrice}"
+        class="w-full bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2.5 text-sm font-bold outline-none" />
+      <button type="button" onclick="saveAdminPremiumPrice()" class="w-full py-2.5 rounded-xl bg-teal-600 text-white text-xs font-extrabold active:scale-95">
+        ${isRu ? 'Сохранить' : 'Saqlash'}
+      </button>
+    </div>
+
+    <div class="bg-white rounded-3xl p-4 border border-[#dbece4] shadow-sm space-y-2.5">
+      <div class="text-xs font-extrabold text-slate-800">🆓 ${isRu ? 'Лимиты бесплатного тарифа (24ч)' : 'Bepul tarif limitlari (24 soat)'}</div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-[10px] font-bold text-slate-500">${isRu ? 'Свайпы' : 'Svayplar'}</label>
+          <input id="admin-free-swipes-input" type="number" value="${freeSwipes}"
+            class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm font-bold outline-none" />
+        </div>
+        <div>
+          <label class="text-[10px] font-bold text-slate-500">${isRu ? 'Супер лайки' : 'Super layklar'}</label>
+          <input id="admin-free-super-input" type="number" value="${freeSuper}"
+            class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm font-bold outline-none" />
+        </div>
       </div>
+      <button type="button" onclick="saveAdminFreeLimits()" class="w-full py-2.5 rounded-xl bg-teal-600 text-white text-xs font-extrabold active:scale-95">
+        ${isRu ? 'Сохранить' : 'Saqlash'}
+      </button>
+    </div>
+
+    <div class="bg-white rounded-3xl p-4 border border-[#dbece4] shadow-sm space-y-2.5">
+      <div class="text-xs font-extrabold text-slate-800">📞 ${isRu ? 'Контакты админа' : 'Admin kontaktlari'}</div>
+      <div class="space-y-2">
+        <div>
+          <label class="text-[10px] font-bold text-slate-500">${isRu ? 'Номер телефона' : 'Telefon raqam'}</label>
+          <input id="admin-phone-input" type="text" value="${String(adminPhone).replace(/"/g, '&quot;')}" placeholder="+998 90 123 45 67"
+            class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm font-semibold outline-none" />
+        </div>
+        <div>
+          <label class="text-[10px] font-bold text-slate-500">Telegram (@username)</label>
+          <input id="admin-tg-input" type="text" value="${String(adminTg).replace(/"/g, '&quot;')}" placeholder="@username"
+            class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm font-semibold outline-none" />
+        </div>
+      </div>
+      <button type="button" onclick="saveAdminContacts()" class="w-full py-2.5 rounded-xl bg-teal-600 text-white text-xs font-extrabold active:scale-95">
+        ${isRu ? 'Сохранить' : 'Saqlash'}
+      </button>
     </div>
 
     <div class="grid grid-cols-4 gap-1 bg-white p-1.5 rounded-2xl border border-[#dbece4]">
@@ -310,36 +447,59 @@ function renderAdminSectionContent() {
   }
 
   if (ADMIN_CACHE.section === 'payments') {
-    if (!ADMIN_CACHE.payments.length) {
-      box.innerHTML = `<div class="bg-white rounded-3xl p-6 border border-[#dbece4] text-center text-sm text-slate-400">${isRu ? 'История платежей пуста.' : "To'lovlar tarixi hozircha bo'sh."}</div>`;
-      return;
-    }
-    box.innerHTML = `
-      <div class="space-y-2.5">
-        ${ADMIN_CACHE.payments.map(pay => {
-          const u = ADMIN_CACHE.users.find(x => x.id === pay.user_id);
-          const photo = u?.photos?.[0] || 'https://placehold.co/100';
-          const dateStr = pay.created_at ? new Date(pay.created_at).toLocaleString() : '';
-          const amt = Number(pay.amount || pay.amount_uzs || 0).toLocaleString();
-          const status = pay.status || 'pending';
-          const isPaid = /paid|success|completed|active/i.test(status);
+    const totals = getPaymentTotals();
+    const cur = isRu ? 'сум' : "so'm";
 
-          return `
-            <div class="bg-white rounded-2xl p-3.5 border border-[#dbece4] shadow-sm flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2.5 min-w-0">
-                <img src="${photo}" onerror="this.src='https://placehold.co/100'" class="w-11 h-11 rounded-2xl object-cover border border-[#dbece4] shrink-0" />
-                <div class="min-w-0">
-                  <div class="font-extrabold text-sm text-slate-900 truncate">${u ? `${u.first_name}, ${u.age}` : (pay.user_id || 'User')}</div>
-                  <div class="text-xs font-bold text-teal-700">${amt} ${isRu ? 'сум' : "so'm"} · ${pay.provider || pay.method || 'Payme'}</div>
-                  <div class="text-[10px] text-slate-400">${dateStr}</div>
-                </div>
-              </div>
-              <span class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold shrink-0 ${isPaid ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
-                ${status}
-              </span>
-            </div>
-          `;
-        }).join('')}
+    box.innerHTML = `
+      <div class="space-y-3">
+        <div class="grid grid-cols-3 gap-2">
+          <div class="bg-white rounded-2xl p-3 border border-[#dbece4] shadow-sm text-center">
+            <div class="text-[10px] text-slate-500 font-bold">${isRu ? 'Всего' : 'Umumiy'}</div>
+            <div class="text-xs font-extrabold text-teal-700 mt-1">${totals.total.toLocaleString()}</div>
+            <div class="text-[9px] text-slate-400">${cur}</div>
+          </div>
+          <div class="bg-white rounded-2xl p-3 border border-[#dbece4] shadow-sm text-center">
+            <div class="text-[10px] text-slate-500 font-bold">${isRu ? 'За месяц' : 'Oylik'}</div>
+            <div class="text-xs font-extrabold text-emerald-700 mt-1">${totals.monthly.toLocaleString()}</div>
+            <div class="text-[9px] text-slate-400">${cur}</div>
+          </div>
+          <div class="bg-white rounded-2xl p-3 border border-[#dbece4] shadow-sm text-center">
+            <div class="text-[10px] text-slate-500 font-bold">${isRu ? 'За сегодня' : 'Kunlik'}</div>
+            <div class="text-xs font-extrabold text-amber-600 mt-1">${totals.daily.toLocaleString()}</div>
+            <div class="text-[9px] text-slate-400">${cur}</div>
+          </div>
+        </div>
+
+        ${
+          !ADMIN_CACHE.payments.length
+            ? `<div class="bg-white rounded-3xl p-6 border border-[#dbece4] text-center text-sm text-slate-400">${isRu ? 'История платежей пуста.' : "To'lovlar tarixi hozircha bo'sh."}</div>`
+            : `<div class="space-y-2.5">
+                ${ADMIN_CACHE.payments.map(pay => {
+                  const u = ADMIN_CACHE.users.find(x => x.id === pay.user_id);
+                  const photo = u?.photos?.[0] || 'https://placehold.co/100';
+                  const dateStr = pay.created_at ? new Date(pay.created_at).toLocaleString() : '';
+                  const amt = Number(pay.amount ?? pay.amount_uzs ?? pay.sum ?? 0).toLocaleString();
+                  const status = pay.status || 'pending';
+                  const isPaid = /paid|success|completed|active|approved|done/i.test(status);
+
+                  return `
+                    <div class="bg-white rounded-2xl p-3.5 border border-[#dbece4] shadow-sm flex items-center justify-between gap-2">
+                      <div class="flex items-center gap-2.5 min-w-0">
+                        <img src="${photo}" onerror="this.src='https://placehold.co/100'" class="w-11 h-11 rounded-2xl object-cover border border-[#dbece4] shrink-0" />
+                        <div class="min-w-0">
+                          <div class="font-extrabold text-sm text-slate-900 truncate">${u ? `${u.first_name}, ${u.age}` : (pay.user_id || 'User')}</div>
+                          <div class="text-xs font-bold text-teal-700">${amt} ${cur} · ${pay.provider || pay.method || 'Payme'}</div>
+                          <div class="text-[10px] text-slate-400">${dateStr}</div>
+                        </div>
+                      </div>
+                      <span class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold shrink-0 ${isPaid ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
+                        ${status}
+                      </span>
+                    </div>
+                  `;
+                }).join('')}
+              </div>`
+        }
       </div>
     `;
     return;
@@ -424,8 +584,8 @@ function renderAdminSectionContent() {
               ${target ? `
                 <div class="flex gap-2">
                   <button onclick="openUserProfileModal('${target.id}')" class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">👁️ ${isRu ? 'Анкета' : 'Anketa'}</button>
-                  <button onclick="adminToggleBlock('${target.id}', ${!!target.is_blocked})" class="px-3 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-bold">
-                    🚫 ${target.is_blocked ? (isRu ? 'Разблокировать' : 'Blokdan chiqarish') : (isRu ? 'Заблокировать' : 'Bloklash')}
+                  <button onclick="adminToggleBlock('${target.id}', ${!!target.is_blocked})" class="px-3 py-1.5 rounded-xl ${target.is_blocked ? 'bg-emerald-600' : 'bg-rose-600'} text-white text-xs font-bold">
+                    ${target.is_blocked ? (isRu ? '✅ Разблокировать' : '✅ Blokdan chiqarish') : (isRu ? '🚫 Заблокировать' : '🚫 Bloklash')}
                   </button>
                 </div>
               ` : ''}
@@ -486,6 +646,12 @@ function renderAdminUsersList() {
           </div>
         </div>
 
+        ${blocked ? `
+          <button onclick="adminToggleBlock('${u.id}', true)" class="w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">
+            ✅ ${isRu ? 'Разблокировать' : 'Blokdan chiqarish'}
+          </button>
+        ` : ''}
+
         <div class="grid grid-cols-5 gap-1.5 pt-1 border-t border-slate-100">
           <button onclick="openUserProfileModal('${u.id}')" class="py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">👁️ ${isRu ? 'Проф.' : 'Profil'}</button>
           <button onclick="openChatWithId('${u.id}')" class="py-1.5 rounded-xl bg-teal-50 text-teal-700 text-xs font-bold">💬 ${isRu ? 'Чат' : 'Xabar'}</button>
@@ -500,30 +666,63 @@ function renderAdminUsersList() {
   }).join('');
 }
 
-async function saveAdminPremiumPrice() {
+async function updateAppSettingsRow(payload) {
+  if (typeof sb === 'undefined') return false;
+  if (typeof APP_STATE !== 'undefined') {
+    APP_STATE.settings = { ...(APP_STATE.settings || {}), ...payload };
+  }
+  const settingId = APP_STATE?.settings?.id || 1;
+  let { error } = await sb.from('app_settings').update(payload).eq('id', settingId);
+  if (error) {
+    const res2 = await sb.from('settings').update(payload).eq('id', settingId);
+    error = res2.error;
+  }
+  return !error;
+}
+
+window.saveAdminPremiumPrice = async function () {
   const input = document.getElementById('admin-prem-price-input');
-  if (!input || typeof sb === 'undefined') return;
+  if (!input) return;
   const val = Number(input.value);
   if (!val || val < 1000) return;
 
   const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
-  try {
-    if (typeof APP_STATE !== 'undefined' && APP_STATE.settings) {
-      APP_STATE.settings.premium_price_uzs = val;
-    }
-    const { error } = await sb.from('app_settings').update({ premium_price_uzs: val }).eq('id', 1);
-    if (error) {
-      await sb.from('settings').update({ premium_price_uzs: val }).eq('id', 1);
-    }
-    if (typeof showToast === 'function') {
-      showToast(isRu ? 'Цена обновлена' : 'Narx yangilandi');
-    }
-  } catch (e) {
-    console.error(e);
-  }
-}
+  const ok = await updateAppSettingsRow({ premium_price_uzs: val });
+  adminToast(
+    ok ? (isRu ? 'Цена обновлена ✓' : 'Narx yangilandi ✓') : (isRu ? 'Ошибка сохранения' : 'Saqlashda xatolik'),
+    !ok
+  );
+};
 
-async function adminTogglePremium(userId, currentlyPrem) {
+window.saveAdminFreeLimits = async function () {
+  const swipes = Number(document.getElementById('admin-free-swipes-input')?.value || 10);
+  const superL = Number(document.getElementById('admin-free-super-input')?.value || 1);
+  const swipeKey = getSettingKey(/swipe/i, 'free_daily_swipes');
+  const superKey = getSettingKey(/super/i, 'free_daily_super_likes');
+
+  const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
+  const ok = await updateAppSettingsRow({ [swipeKey]: swipes, [superKey]: superL });
+  adminToast(
+    ok ? (isRu ? 'Лимиты обновлены ✓' : 'Limitlar yangilandi ✓') : (isRu ? 'Ошибка сохранения' : 'Saqlashda xatolik'),
+    !ok
+  );
+};
+
+window.saveAdminContacts = async function () {
+  const phone = (document.getElementById('admin-phone-input')?.value || '').trim();
+  const tg = (document.getElementById('admin-tg-input')?.value || '').trim();
+  const phoneKey = getSettingKey(/phone|tel/i, 'admin_phone');
+  const tgKey = getSettingKey(/telegram|tg/i, 'admin_telegram');
+
+  const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
+  const ok = await updateAppSettingsRow({ [phoneKey]: phone, [tgKey]: tg });
+  adminToast(
+    ok ? (isRu ? 'Контакты сохранены ✓' : 'Kontaktlar saqlandi ✓') : (isRu ? 'Ошибка сохранения' : 'Saqlashda xatolik'),
+    !ok
+  );
+};
+
+window.adminTogglePremium = async function (userId, currentlyPrem) {
   if (typeof sb === 'undefined') return;
   const nextVal = !currentlyPrem;
   const until = nextVal ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString() : null;
@@ -541,9 +740,9 @@ async function adminTogglePremium(userId, currentlyPrem) {
     }
     renderAdminDashboardBody();
   }
-}
+};
 
-async function adminToggleBlock(userId, currentlyBlocked) {
+window.adminToggleBlock = async function (userId, currentlyBlocked) {
   if (typeof sb === 'undefined') return;
   const nextVal = !currentlyBlocked;
   const { error } = await sb.from('profiles').update({ is_blocked: nextVal }).eq('id', userId);
@@ -553,9 +752,9 @@ async function adminToggleBlock(userId, currentlyBlocked) {
     if (target) target.is_blocked = nextVal;
     renderAdminDashboardBody();
   }
-}
+};
 
-async function adminDeleteUser(userId) {
+window.adminDeleteUser = async function (userId) {
   if (typeof sb === 'undefined') return;
   const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
   if (!confirm(isRu ? 'Удалить эту анкету навсегда?' : "Ushbu anketani butunlay o'chirmoqchimisiz?")) return;
@@ -565,9 +764,8 @@ async function adminDeleteUser(userId) {
     ADMIN_CACHE.users = ADMIN_CACHE.users.filter(u => u.id !== userId);
     renderAdminDashboardBody();
   }
-}
+};
 
-// Yuklanish tartibidan qat'iy nazar Admin tugmasini va panelini doimiy ushlab turish
 hookAdminOverrides();
 document.addEventListener('DOMContentLoaded', () => {
   hookAdminOverrides();
