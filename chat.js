@@ -26,6 +26,39 @@ function playNotifSound() {
   } catch (e) {}
 }
 
+function setFullscreenChatLayout(isRoomOpen) {
+  const roomEl = document.getElementById('chat-room-view');
+  const msgBox = document.getElementById('chat-messages');
+  const headerEl = document.querySelector('header');
+  const navEl = document.querySelector('nav');
+  const backBar = document.getElementById('universal-back-bar');
+
+  if (isRoomOpen) {
+    if (headerEl) headerEl.classList.add('hidden');
+    if (navEl) navEl.classList.add('hidden');
+    if (backBar) backBar.classList.add('hidden');
+    if (roomEl) {
+      roomEl.className = 'fixed inset-0 z-40 flex flex-col bg-[#effaf5] max-w-md mx-auto p-2.5 gap-2';
+      roomEl.style.height = '100dvh';
+    }
+    if (msgBox) {
+      msgBox.className = 'flex-1 min-h-0 overflow-y-auto space-y-2.5 px-1 py-2';
+      msgBox.style.height = 'auto';
+      msgBox.style.maxHeight = 'none';
+    }
+  } else {
+    if (headerEl) headerEl.classList.remove('hidden');
+    if (navEl) navEl.classList.remove('hidden');
+    if (roomEl) {
+      roomEl.className = 'hidden space-y-3';
+      roomEl.style.height = '';
+    }
+    if (typeof updateBackBar === 'function' && APP_STATE.activeTab) {
+      updateBackBar(APP_STATE.activeTab);
+    }
+  }
+}
+
 // --- 1. LAYK BO'LIMI (TZ 10-band) ---
 async function renderLikesTab() {
   const isRu = APP_STATE.lang === 'ru';
@@ -97,10 +130,10 @@ async function renderChatTab() {
   const isRu = APP_STATE.lang === 'ru';
   if (APP_STATE.activeChatPartner) {
     document.getElementById('chat-list-view').classList.add('hidden');
-    document.getElementById('chat-room-view').classList.remove('hidden');
+    setFullscreenChatLayout(true);
     return;
   }
-  document.getElementById('chat-room-view').classList.add('hidden');
+  setFullscreenChatLayout(false);
   document.getElementById('chat-list-view').classList.remove('hidden');
 
   const listEl = document.getElementById('chat-conversations');
@@ -181,6 +214,12 @@ function bindChatTypingInput() {
       payload: { from: APP_STATE.profile.id, to: APP_STATE.activeChatPartner.id },
     });
   });
+  inp.addEventListener('focus', () => {
+    setTimeout(() => {
+      const box = document.getElementById('chat-messages');
+      if (box) box.scrollTop = box.scrollHeight;
+    }, 280);
+  });
   inp.dataset.typingBound = '1';
 }
 
@@ -214,7 +253,10 @@ function closeChatRoom() {
 }
 
 function openChatPartnerProfile() {
-  if (APP_STATE.activeChatPartner) openUserProfileModal(APP_STATE.activeChatPartner.id);
+  if (APP_STATE.activeChatPartner) {
+    setFullscreenChatLayout(false);
+    openUserProfileModal(APP_STATE.activeChatPartner.id);
+  }
 }
 
 async function loadChatMessages() {
@@ -251,7 +293,7 @@ async function loadChatMessages() {
     } else if (m.media_type === 'video') {
       content = `
         <div class="space-y-1.5" onclick="event.stopPropagation()">
-          <video src="${m.media_url}" controls playsinline onloadedmetadata="this.muted=false;this.volume=1;" class="max-w-[240px] rounded-xl bg-black"></video>
+          <video src="${m.media_url}" controls playsinline onloadedmetadata="this.muted=false;this.volume=1;" onplay="this.muted=false;this.volume=1;" class="max-w-[240px] rounded-xl bg-black"></video>
           <button type="button" onclick="openVideoFullscreen('${m.media_url}')" class="w-full py-1.5 rounded-lg ${mine ? 'bg-white/20 text-white' : 'bg-[#effaf5] text-teal-800 border border-[#dbece4]'} text-xs font-bold">
             ⛶ ${isRu ? 'На весь экран' : 'Katta ekran'}
           </button>
@@ -707,7 +749,7 @@ async function openUserProfileModal(userId) {
         ${u.video_url ? `
           <div class="space-y-1.5 pt-1">
             <div class="text-xs font-bold text-slate-700">${isRu ? '🎥 Видео профиля' : '🎥 Profil videosi'}</div>
-            <video src="${u.video_url}" controls playsinline class="w-full rounded-2xl max-h-[320px] bg-black"></video>
+            <video src="${u.video_url}" controls playsinline onloadedmetadata="this.muted=false;this.volume=1;" onplay="this.muted=false;this.volume=1;" class="w-full rounded-2xl max-h-[320px] bg-black"></video>
           </div>
         ` : ''}
 
