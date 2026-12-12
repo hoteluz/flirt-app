@@ -174,23 +174,26 @@ function renderPremiumTab() {
   const box = document.getElementById('view-premium');
 
   box.innerHTML = `
-    <div class="bg-white rounded-3xl p-4 border border-[#dbece4] space-y-3 shadow-sm">
+    <div class="bg-white rounded-3xl p-4 border border-[#dbece4] space-y-3.5 shadow-sm">
       <div class="flex items-center justify-between">
+        <h2 class="text-lg font-extrabold">🆓 Bepul tarif</h2>
+        <span class="px-3 py-1 rounded-full text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200">24 soatlik limit</span>
+      </div>
+
+      <div class="p-3 rounded-2xl bg-[#effaf5] border border-[#dbece4] space-y-1.5 text-xs">
+        <div>• Svayp qilish: <b>${s.free_daily_swipes} ta</b></div>
+        <div>• Super layk: <b>${s.free_daily_superlikes} ta</b></div>
+        <div>• Layk bosganlar va mehmonlar: <b>Xira (yopiq)</b></div>
+      </div>
+
+      <div class="flex items-center justify-between pt-1">
         <h2 class="text-lg font-extrabold">👑 Premium obuna</h2>
         <span class="px-3 py-1 rounded-full text-xs font-bold ${prem ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
           ${prem ? 'FAOL' : priceText}
         </span>
       </div>
 
-      <div class="p-3 rounded-2xl bg-[#effaf5] border border-[#dbece4] space-y-1.5 text-xs">
-        <div class="font-bold text-slate-800">Bepul tarif (24 soatlik limit):</div>
-        <div>• Svayp qilish: <b>${s.free_daily_swipes} ta</b></div>
-        <div>• Super layk: <b>${s.free_daily_superlikes} ta</b></div>
-        <div>• Layk bosganlar va mehmonlar: <b>Xira (yopiq)</b></div>
-      </div>
-
       <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-1.5 text-xs">
-        <div class="font-extrabold text-amber-900">👑 Premium (${priceText}):</div>
         <div>✓ Cheksiz svayp qilish</div>
         <div>✓ Kim layk bosgani va mehmonlarni ko'rish + yozish</div>
         <div>✓ Qidiruvda anketangiz tepada ketma-ket turishi</div>
