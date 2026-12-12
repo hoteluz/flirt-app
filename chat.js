@@ -442,37 +442,102 @@ async function openNotifications() {
   openGenericModal(title, html);
 }
 
-// --- 4. PROFIL TO'LIQ KO'RISH MODALI ---
+// --- 4. ALOHIDA FOYDALANUVCHI PROFIL SAHIFASI ---
+function closeUserProfilePage() {
+  const view = document.getElementById('view-user-profile');
+  if (view) view.classList.add('hidden');
+  switchTab(APP_STATE.activeTab || 'likes');
+}
+
 async function openUserProfileModal(userId) {
   const isRu = APP_STATE.lang === 'ru';
+  closeGenericModal();
+
   const { data: u } = await sb.from('profiles').select('*').eq('id', userId).maybeSingle();
   if (!u) return;
-  const photos = u.photos || [];
-  const html = `
-    <div class="space-y-3">
-      <div class="grid grid-cols-3 gap-2">
-        ${photos.map((p, i) => `<img src="${p}" onclick="openLightbox(${JSON.stringify(photos).replace(/"/g, '&quot;')}, ${i})" class="aspect-square rounded-2xl object-cover cursor-pointer no-save" oncontextmenu="return false" />`).join('')}
+
+  ['discover', 'likes', 'chat', 'profile', 'edit-profile', 'premium'].forEach(v => {
+    document.getElementById(`view-${v}`).classList.add('hidden');
+  });
+  const backBar = document.getElementById('universal-back-bar');
+  if (backBar) backBar.className = 'hidden';
+
+  let view = document.getElementById('view-user-profile');
+  if (!view) {
+    view = document.createElement('section');
+    view.id = 'view-user-profile';
+    view.className = 'space-y-3';
+    document.querySelector('main').appendChild(view);
+  }
+  view.classList.remove('hidden');
+
+  const photos = u.photos?.length ? u.photos : ['https://placehold.co/400x500?text=No+Photo'];
+  const backLabel = isRu ? '← Назад' : '← Ortga';
+  const statusText = formatTimeAgo(u.last_seen_at);
+  const isOnline = statusText === t('online');
+
+  view.innerHTML = `
+    <div class="flex items-center justify-between bg-white rounded-2xl px-3.5 py-2.5 border border-[#dbece4] shadow-xs">
+      <span class="font-bold text-sm text-slate-800">${u.first_name}, ${u.age}</span>
+      <button onclick="closeUserProfilePage()" class="px-3 py-1.5 rounded-xl bg-[#effaf5] border border-[#dbece4] text-xs font-bold text-teal-800 active:scale-95 transition">${backLabel}</button>
+    </div>
+
+    <div class="bg-white rounded-3xl overflow-hidden border border-[#dbece4] shadow-sm">
+      <div class="relative h-[360px] bg-slate-900">
+        <img src="${photos[0]}" onclick="openLightbox(${JSON.stringify(photos).replace(/"/g, '&quot;')}, 0)"
+          class="w-full h-full object-cover cursor-pointer no-save" oncontextmenu="return false" />
+        <div class="absolute bottom-3 left-3">
+          <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${isOnline ? 'bg-emerald-500 text-white' : 'bg-slate-900/75 text-white'}">● ${statusText}</span>
+        </div>
       </div>
-      <div>
-        <div class="text-lg font-extrabold">${u.first_name} ${u.last_name || ''}, ${u.age} ${isUserPremium(u) ? '<span class="px-2 py-0.5 rounded bg-amber-400 text-[10px]">PREMIUM</span>' : ''}</div>
-        <div class="text-xs text-teal-600 font-semibold">● ${formatTimeAgo(u.last_seen_at)}</div>
+
+      ${photos.length > 1 ? `
+        <div class="grid grid-cols-4 gap-2 p-3 bg-[#effaf5] border-b border-[#dbece4]">
+          ${photos.map((p, i) => `<img src="${p}" onclick="openLightbox(${JSON.stringify(photos).replace(/"/g, '&quot;')}, ${i})" class="aspect-square rounded-xl object-cover cursor-pointer border border-[#dbece4]" oncontextmenu="return false" />`).join('')}
+        </div>
+      ` : ''}
+
+      <div class="p-4 space-y-3">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <h3 class="text-xl font-extrabold text-slate-900">${u.first_name} ${u.last_name || ''}, ${u.age}</h3>
+          ${photos.length >= 2 ? `<span class="w-5 h-5 rounded-full bg-sky-500 text-white text-[10px] flex items-center justify-center font-bold">✓</span>` : ''}
+          ${isUserPremium(u) ? `<span class="px-2 py-0.5 rounded-lg bg-amber-400 text-slate-950 text-[10px] font-extrabold">PREMIUM</span>` : ''}
+        </div>
+
+        <div class="bg-[#effaf5] rounded-2xl p-3 text-xs space-y-1.5 border border-[#dbece4]">
+          <div><b>${isRu ? 'Сейчас проживает:' : 'Hozir yashaydi:'}</b> ${u.current_location || '-'}</div>
+          <div><b>${isRu ? 'Место рождения:' : "Tug'ilgan joyi:"}</b> ${u.birth_region || '-'}, ${u.birth_city || '-'}</div>
+          <div><b>${isRu ? 'Пол:' : 'Jinsi:'}</b> ${u.gender === 'male' ? t('male') : t('female')} · <b>${isRu ? 'Статус:' : 'Holati:'}</b> ${u.marital_status === 'single' ? t('single') : t('married')}</div>
+          <div><b>${isRu ? 'Был(а) в браке:' : 'Oldin oila qurganmi:'}</b> ${u.previously_married ? t('yes') : t('no')} · <b>${isRu ? 'Национальность:' : 'Millati:'}</b> ${u.nationality || '-'}</div>
+          <div><b>${isRu ? 'Образование:' : "Ma'lumoti:"}</b> ${u.education || '-'} · <b>${isRu ? 'Работа:' : 'Ish joyi:'}</b> ${u.workplace || '-'}</div>
+          <div><b>${isRu ? 'Рост:' : "Bo'yi:"}</b> ${u.height_cm || '-'} ${isRu ? 'см' : 'sm'} · <b>${isRu ? 'Вес:' : 'Vazni:'}</b> ${u.weight_kg || '-'} ${isRu ? 'кг' : 'kg'}</div>
+        </div>
+
+        <div class="flex flex-wrap gap-1.5">
+          ${(u.goals || []).map(g => `<span class="px-2.5 py-1 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 text-xs font-semibold">${t('goal_' + g)}</span>`).join('')}
+        </div>
+
+        ${u.interests?.length ? `<div class="text-xs text-slate-600">✨ ${u.interests.join(', ')}</div>` : ''}
+        ${u.bio ? `<p class="text-xs text-slate-700 leading-relaxed">${u.bio}</p>` : ''}
+
+        ${u.video_url ? `
+          <div class="space-y-1.5 pt-1">
+            <div class="text-xs font-bold text-slate-700">${isRu ? '🎥 Видео профиля' : '🎥 Profil videosi'}</div>
+            <video src="${u.video_url}" controls class="w-full rounded-2xl max-h-[320px] bg-black"></video>
+          </div>
+        ` : ''}
+
+        <div class="space-y-2 pt-2">
+          <button onclick='acceptLikeAndChat("${u.id}")' class="w-full py-3 rounded-2xl bg-teal-600 text-white font-bold text-sm shadow-sm active:scale-95 transition">
+            ${isRu ? '💬 Принять и написать' : '💬 Qabul qilish va yozish'}
+          </button>
+          <button onclick="openReportBlockModal('${u.id}', '${u.first_name}')" class="w-full py-2.5 rounded-2xl bg-rose-50 text-rose-600 text-xs font-semibold border border-rose-100">
+            🚩 ${t('reportBlock')}
+          </button>
+        </div>
       </div>
-      <div class="bg-[#effaf5] rounded-2xl p-3 text-xs space-y-1.5 border border-[#dbece4]">
-        <div><b>${isRu ? 'Сейчас проживает:' : 'Hozir yashaydi:'}</b> ${u.current_location}</div>
-        <div><b>${isRu ? 'Место рождения:' : "Tug'ilgan joyi:"}</b> ${u.birth_region}, ${u.birth_city}</div>
-        <div><b>${isRu ? 'Пол:' : 'Jinsi:'}</b> ${u.gender === 'male' ? t('male') : t('female')} · <b>${isRu ? 'Статус:' : 'Holati:'}</b> ${u.marital_status === 'single' ? t('single') : t('married')}</div>
-        <div><b>${isRu ? 'Был(а) в браке:' : 'Oldin oila qurganmi:'}</b> ${u.previously_married ? t('yes') : t('no')} · <b>${isRu ? 'Национальность:' : 'Millati:'}</b> ${u.nationality || '-'}</div>
-        <div><b>${isRu ? 'Образование:' : "Ma'lumoti:"}</b> ${u.education || '-'} · <b>${isRu ? 'Работа:' : 'Ish joyi:'}</b> ${u.workplace || '-'}</div>
-        <div><b>${isRu ? 'Рост:' : "Bo'yi:"}</b> ${u.height_cm || '-'} ${isRu ? 'см' : 'sm'} · <b>${isRu ? 'Вес:' : 'Vazni:'}</b> ${u.weight_kg || '-'} ${isRu ? 'кг' : 'kg'}</div>
-      </div>
-      <div class="flex flex-wrap gap-1.5">
-        ${(u.goals || []).map(g => `<span class="px-2.5 py-1 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 text-xs font-semibold">${t('goal_' + g)}</span>`).join('')}
-      </div>
-      ${u.bio ? `<p class="text-xs text-slate-700">${u.bio}</p>` : ''}
-      <button onclick='closeGenericModal(); openChatWithId("${u.id}")' class="w-full py-3 rounded-2xl bg-teal-600 text-white font-bold text-sm">${isRu ? '💬 Написать сообщение' : '💬 Xabar yozish'}</button>
     </div>
   `;
-  openGenericModal(isRu ? 'Профиль пользователя' : 'Foydalanuvchi profili', html);
 }
 
 function escapeHtml(str) {
