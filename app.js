@@ -1,6 +1,37 @@
 document.addEventListener('DOMContentLoaded', initApp);
 
+function injectModernStyles() {
+  if (document.getElementById('flirt-modern-theme')) return;
+  const style = document.createElement('style');
+  style.id = 'flirt-modern-theme';
+  style.textContent = `
+    html { font-size: 17.5px; }
+    nav:has(.nav-btn), .bottom-nav {
+      height: 74px !important;
+      padding: 6px 8px !important;
+      background: rgba(255, 255, 255, 0.96) !important;
+      backdrop-filter: blur(12px);
+      box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.06);
+    }
+    .nav-btn {
+      border-radius: 16px !important;
+      padding: 4px 2px !important;
+      transition: all 0.2s ease !important;
+    }
+    .nav-btn span:first-child {
+      font-size: 1.55rem !important;
+      line-height: 1.1 !important;
+    }
+    .nav-btn span:last-child {
+      font-size: 0.72rem !important;
+      font-weight: 700 !important;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
 async function initApp() {
+  injectModernStyles();
   const tg = window.Telegram?.WebApp;
   if (tg) {
     tg.ready();
@@ -145,7 +176,7 @@ function switchTab(tab) {
 
   document.querySelectorAll('.nav-btn').forEach(btn => {
     const isAct = btn.dataset.tab === tab;
-    btn.className = `nav-btn relative flex flex-col items-center justify-center gap-0.5 w-full h-full ${isAct ? 'text-teal-700' : 'text-slate-400'}`;
+    btn.className = `nav-btn relative flex flex-col items-center justify-center gap-0.5 w-full h-full ${isAct ? 'text-teal-700 bg-[#e6f7f0]' : 'text-slate-400'}`;
   });
 
   renderActiveTab();
@@ -770,9 +801,32 @@ function closeLightbox() {
   document.getElementById('modal-lightbox').classList.add('hidden');
 }
 
+function openVideoFullscreen(url) {
+  const modal = document.getElementById('modal-lightbox');
+  modal.className = 'fixed inset-0 z-[9999] bg-black flex items-center justify-center';
+  modal.innerHTML = `
+    <div class="relative w-full h-full flex items-center justify-center bg-black">
+      <button onclick="closeVideoFullscreen()" class="absolute top-4 right-4 z-10 w-10 h-10 rounded-full bg-black/70 text-white text-lg font-bold flex items-center justify-center">✕</button>
+      <video id="fullscreen-video-el" src="${url}" controls autoplay playsinline class="w-full h-full max-h-screen object-contain"></video>
+    </div>
+  `;
+  modal.classList.remove('hidden');
+  const v = document.getElementById('fullscreen-video-el');
+  if (v) {
+    v.muted = false;
+    v.volume = 1;
+    v.play().catch(() => {});
+  }
+}
+
+function closeVideoFullscreen() {
+  const v = document.getElementById('fullscreen-video-el');
+  if (v) v.pause();
+  closeLightbox();
+}
+
 function openVideoModal(url) {
-  const title = APP_STATE.lang === 'ru' ? '🎥 Видео профиля' : '🎥 Profil videosi';
-  openGenericModal(title, `<video src="${url}" controls autoplay class="w-full rounded-2xl max-h-[65vh]"></video>`);
+  openVideoFullscreen(url);
 }
 
 function openGenericModal(title, html) {
