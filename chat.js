@@ -1,6 +1,30 @@
 let mediaRecorder = null;
 let voiceChunks = [];
 let isRecordingVoice = false;
+let chatMsgCache = {};
+let typingTimer = null;
+let lastTypingSent = 0;
+
+function playNotifSound() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    [660, 880].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + i * 0.11);
+      gain.gain.setValueAtTime(0.12, now + i * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.11 + 0.2);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.11);
+      osc.stop(now + i * 0.11 + 0.21);
+    });
+  } catch (e) {}
+}
 
 // --- 1. LAYK BO'LIMI (TZ 10-band) ---
 async function renderLikesTab() {
@@ -144,14 +168,33 @@ async function openChatWithId(userId) {
   if (data) openChatWithUser(data);
 }
 
+function bindChatTypingInput() {
+  const inp = document.getElementById('chat-input');
+  if (!inp || inp.dataset.typingBound) return;
+  inp.addEventListener('input', () => {
+    const now = Date.now();
+    if (!APP_STATE.activeChatPartner || !APP_STATE.realtimeChannel || now - lastTypingSent < 1400) return;
+    lastTypingSent = now;
+    APP_STATE.realtimeChannel.send({
+      type: 'broadcast',
+      event: 'typing',
+      payload: { from: APP_STATE.profile.id, to: APP_STATE.activeChatPartner.id },
+    });
+  });
+  inp.dataset.typingBound = '1';
+}
+
 async function openChatWithUser(user) {
   APP_STATE.activeChatPartner = user;
   if (APP_STATE.activeTab !== 'chat') switchTab('chat');
   else renderChatTab();
 
+  bindChatTypingInput();
   document.getElementById('chat-partner-avatar').src = user.photos?.[0] || '';
   document.getElementById('chat-partner-name').textContent = `${user.first_name}, ${user.age}`;
-  document.getElementById('chat-partner-status').textContent = formatTimeAgo(user.last_seen_at);
+  const statusEl = document.getElementById('chat-partner-status');
+  statusEl.className = 'text-[11px] text-slate-500';
+  statusEl.textContent = formatTimeAgo(user.last_seen_at);
 
   await sb.from('messages')
     .update({ is_read: true })
@@ -192,6 +235,9 @@ async function loadChatMessages() {
     (m.sender_id === partner.id && !m.deleted_by_receiver)
   );
 
+  chatMsgCache = {};
+  msgs.forEach(m => { chatMsgCache[m.id] = m; });
+
   if (!msgs.length) {
     box.innerHTML = `<div class="text-center text-xs text-slate-400 py-10">${isRu ? 'Начните общение первым.' : "Suhbatni birinchi bo'lib boshlang."}</div>`;
     return;
@@ -201,36 +247,84 @@ async function loadChatMessages() {
     const mine = m.sender_id === myId;
     let content = '';
     if (m.media_type === 'image') {
-      content = `<img src="${m.media_url}" onclick="openLightbox(['${m.media_url}'], 0)" class="max-w-[210px] rounded-xl cursor-pointer" />`;
+      content = `<img src="${m.media_url}" onclick="event.stopPropagation(); openLightbox(['${m.media_url}'], 0)" class="max-w-[210px] rounded-xl cursor-pointer" />`;
     } else if (m.media_type === 'video') {
       content = `
-        <div class="space-y-1.5">
+        <div class="space-y-1.5" onclick="event.stopPropagation()">
           <video src="${m.media_url}" controls playsinline onloadedmetadata="this.muted=false;this.volume=1;" class="max-w-[240px] rounded-xl bg-black"></video>
           <button type="button" onclick="openVideoFullscreen('${m.media_url}')" class="w-full py-1.5 rounded-lg ${mine ? 'bg-white/20 text-white' : 'bg-[#effaf5] text-teal-800 border border-[#dbece4]'} text-xs font-bold">
             ⛶ ${isRu ? 'На весь экран' : 'Katta ekran'}
           </button>
         </div>`;
     } else if (m.media_type === 'voice') {
-      content = `<audio src="${m.media_url}" controls class="w-52 h-9"></audio>`;
+      content = `<audio src="${m.media_url}" controls onclick="event.stopPropagation()" class="w-52 h-9"></audio>`;
     } else {
       content = `<p class="text-sm break-words">${escapeHtml(m.text || '')}</p>`;
     }
 
     const time = new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const ticks = mine
+      ? (m.is_read
+        ? `<span class="text-sky-500 font-extrabold text-xs">✓✓</span>`
+        : `<span class="text-slate-400 font-bold">✓</span>`)
+      : '';
+
     return `
       <div class="flex flex-col ${mine ? 'items-end' : 'items-start'}">
-        <div class="max-w-[80%] rounded-2xl px-3.5 py-2 ${mine ? 'bg-teal-600 text-white' : 'bg-white border border-[#dbece4] text-slate-900'} shadow-xs">
+        <div onclick="openMessageActions('${m.id}', ${mine})"
+          class="max-w-[80%] rounded-2xl px-3.5 py-2 cursor-pointer active:scale-[0.98] transition ${mine ? 'bg-teal-600 text-white' : 'bg-white border border-[#dbece4] text-slate-900'} shadow-xs">
           ${content}
         </div>
-        <div class="flex items-center gap-2 mt-0.5 px-1 text-[10px] text-slate-400">
-          <span>${time} ${mine ? (m.is_read ? '✓✓' : '✓') : ''}</span>
-          <button onclick="deleteChatMessage('${m.id}', ${mine})" class="hover:text-rose-500">${isRu ? '🗑 Удалить' : "🗑 O'chirish"}</button>
+        <div class="flex items-center gap-1.5 mt-0.5 px-1 text-[10px] text-slate-400">
+          <span>${time}</span>${ticks}
         </div>
       </div>
     `;
   }).join('');
 
   box.scrollTop = box.scrollHeight;
+}
+
+function openMessageActions(msgId, mine) {
+  const isRu = APP_STATE.lang === 'ru';
+  const msg = chatMsgCache[msgId];
+  if (!msg) return;
+  const canEdit = mine && msg.media_type === 'text';
+
+  openGenericModal(isRu ? 'Действия с сообщением' : 'Xabar amallari', `
+    <div class="space-y-2.5">
+      ${canEdit ? `
+        <button onclick="openEditMessageForm('${msgId}')" class="w-full py-3 rounded-2xl bg-teal-600 text-white font-bold text-sm">
+          ${isRu ? '✏️ Редактировать' : '✏️ Tahrirlash'}
+        </button>
+      ` : ''}
+      <button onclick="closeGenericModal(); deleteChatMessage('${msgId}', ${mine})" class="w-full py-3 rounded-2xl bg-rose-500 text-white font-bold text-sm">
+        ${isRu ? '🗑 Удалить' : "🗑 O'chirish"}
+      </button>
+    </div>
+  `);
+}
+
+function openEditMessageForm(msgId) {
+  const isRu = APP_STATE.lang === 'ru';
+  const msg = chatMsgCache[msgId];
+  if (!msg) return;
+  openGenericModal(isRu ? '✏️ Редактировать сообщение' : '✏️ Xabarni tahrirlash', `
+    <div class="space-y-3">
+      <textarea id="edit-msg-input" rows="3" class="w-full bg-[#effaf5] border border-[#dbece4] rounded-2xl p-3 text-sm outline-none">${escapeHtml(msg.text || '')}</textarea>
+      <button onclick="saveEditedMessage('${msgId}')" class="w-full py-3 rounded-2xl bg-teal-600 text-white font-bold text-sm">
+        ${isRu ? 'Сохранить' : 'Saqlash'}
+      </button>
+    </div>
+  `);
+}
+
+async function saveEditedMessage(msgId) {
+  const newText = document.getElementById('edit-msg-input').value.trim();
+  if (!newText) return;
+  await sb.from('messages').update({ text: newText }).eq('id', msgId);
+  closeGenericModal();
+  loadChatMessages();
 }
 
 async function sendTextMessage() {
@@ -381,13 +475,50 @@ async function blockChatPartner() {
 // --- 3. REALTIME VA BILDIRISHNOMALAR (TZ 9-band) ---
 function subscribeRealtime() {
   const myId = APP_STATE.profile.id;
-  sb.channel('flirt-realtime')
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `receiver_id=eq.${myId}` }, () => {
-      if (APP_STATE.activeTab === 'chat' && APP_STATE.activeChatPartner) loadChatMessages();
-      else if (APP_STATE.activeTab === 'chat') renderChatTab();
+  if (APP_STATE.realtimeChannel) sb.removeChannel(APP_STATE.realtimeChannel);
+
+  APP_STATE.realtimeChannel = sb.channel('flirt-realtime')
+    .on('broadcast', { event: 'typing' }, ({ payload }) => {
+      if (payload?.to === myId && APP_STATE.activeChatPartner?.id === payload.from) {
+        const statusEl = document.getElementById('chat-partner-status');
+        if (statusEl) {
+          const isRu = APP_STATE.lang === 'ru';
+          statusEl.className = 'text-[11px] text-teal-600 font-bold';
+          statusEl.textContent = isRu ? '✍️ печатает...' : '✍️ xabar yozmoqda...';
+          clearTimeout(typingTimer);
+          typingTimer = setTimeout(() => {
+            if (APP_STATE.activeChatPartner?.id === payload.from) {
+              statusEl.className = 'text-[11px] text-slate-500';
+              statusEl.textContent = formatTimeAgo(APP_STATE.activeChatPartner.last_seen_at);
+            }
+          }, 2500);
+        }
+      }
+    })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `receiver_id=eq.${myId}` }, async payload => {
+      playNotifSound();
+      if (APP_STATE.activeTab === 'chat' && APP_STATE.activeChatPartner?.id === payload.new?.sender_id) {
+        await sb.from('messages').update({ is_read: true }).eq('id', payload.new.id);
+        loadChatMessages();
+      } else if (APP_STATE.activeTab === 'chat') {
+        renderChatTab();
+      }
       refreshNotificationBadges();
     })
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'swipes', filter: `target_id=eq.${myId}` }, () => {
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages', filter: `sender_id=eq.${myId}` }, () => {
+      if (APP_STATE.activeTab === 'chat' && APP_STATE.activeChatPartner) loadChatMessages();
+    })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages', filter: `receiver_id=eq.${myId}` }, () => {
+      if (APP_STATE.activeTab === 'chat' && APP_STATE.activeChatPartner) loadChatMessages();
+    })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'swipes', filter: `target_id=eq.${myId}` }, payload => {
+      if (payload.new?.action === 'like' || payload.new?.action === 'superlike') {
+        playNotifSound();
+        refreshNotificationBadges();
+      }
+    })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'profile_views', filter: `viewed_id=eq.${myId}` }, () => {
+      playNotifSound();
       refreshNotificationBadges();
     })
     .subscribe();
@@ -396,43 +527,47 @@ function subscribeRealtime() {
 async function refreshNotificationBadges() {
   if (!APP_STATE.profile) return;
   const myId = APP_STATE.profile.id;
-  const { count: unreadMsgs } = await sb
-    .from('messages')
-    .select('id', { count: 'exact', head: true })
-    .eq('receiver_id', myId)
-    .eq('is_read', false);
+  const lastSeenNotif = localStorage.getItem('flirt_notif_seen_at') || new Date(0).toISOString();
+
+  const [{ count: unreadMsgs }, { count: newLikes }, { count: newViews }] = await Promise.all([
+    sb.from('messages').select('id', { count: 'exact', head: true }).eq('receiver_id', myId).eq('is_read', false),
+    sb.from('swipes').select('id', { count: 'exact', head: true }).eq('target_id', myId).in('action', ['like', 'superlike']).gt('created_at', lastSeenNotif),
+    sb.from('profile_views').select('id', { count: 'exact', head: true }).eq('viewed_id', myId).gt('viewed_at', lastSeenNotif),
+  ]);
+
+  const chatTotal = unreadMsgs || 0;
+  const notifTotal = chatTotal + (newLikes || 0) + (newViews || 0);
 
   const chatBadge = document.getElementById('nav-chat-badge');
   const notifBadge = document.getElementById('notif-badge');
-  const total = unreadMsgs || 0;
 
-  chatBadge.textContent = total;
-  chatBadge.classList.toggle('hidden', total === 0);
-  notifBadge.textContent = total;
-  notifBadge.classList.toggle('hidden', total === 0);
+  chatBadge.textContent = chatTotal;
+  chatBadge.classList.toggle('hidden', chatTotal === 0);
+  notifBadge.textContent = notifTotal;
+  notifBadge.classList.toggle('hidden', notifTotal === 0);
 }
 
 async function openNotifications() {
   const isRu = APP_STATE.lang === 'ru';
   const title = isRu ? '🔔 Уведомления' : '🔔 Bildirishnomalar';
   const myId = APP_STATE.profile.id;
-  const { data: unread } = await sb
-    .from('messages')
-    .select('sender_id, text, created_at')
-    .eq('receiver_id', myId)
-    .eq('is_read', false)
-    .order('created_at', { ascending: false })
-    .limit(10);
 
-  const { data: likes } = await sb
-    .from('swipes')
-    .select('swiper_id, action, created_at')
-    .eq('target_id', myId)
-    .in('action', ['like', 'superlike'])
-    .order('created_at', { ascending: false })
-    .limit(10);
+  localStorage.setItem('flirt_notif_seen_at', new Date().toISOString());
 
-  const ids = Array.from(new Set([...(unread || []).map(x => x.sender_id), ...(likes || []).map(x => x.swiper_id)]));
+  const [{ data: unread }, { data: likes }, { data: views }] = await Promise.all([
+    sb.from('messages').select('sender_id, text, created_at').eq('receiver_id', myId).eq('is_read', false).order('created_at', { ascending: false }).limit(10),
+    sb.from('swipes').select('swiper_id, action, created_at').eq('target_id', myId).in('action', ['like', 'superlike']).order('created_at', { ascending: false }).limit(10),
+    sb.from('profile_views').select('viewer_id, viewed_at').eq('viewed_id', myId).order('viewed_at', { ascending: false }).limit(10),
+  ]);
+
+  refreshNotificationBadges();
+
+  const ids = Array.from(new Set([
+    ...(unread || []).map(x => x.sender_id),
+    ...(likes || []).map(x => x.swiper_id),
+    ...(views || []).map(x => x.viewer_id),
+  ]));
+
   if (!ids.length) {
     openGenericModal(title, `<p class="text-slate-500 text-center py-6">${isRu ? 'Новых уведомлений нет.' : 'Yangi bildirishnomalar yo‘q.'}</p>`);
     return;
@@ -440,6 +575,7 @@ async function openNotifications() {
 
   const { data: users } = await sb.from('profiles').select('*').in('id', ids);
   const map = new Map((users || []).map(u => [u.id, u]));
+  const prem = isUserPremium(APP_STATE.profile);
 
   let html = '';
   (unread || []).forEach(m => {
@@ -466,6 +602,23 @@ async function openNotifications() {
           <div class="min-w-0"><div class="font-bold text-xs truncate">❤️ ${u.first_name}</div><div class="text-[11px] text-rose-600">${l.action === 'superlike' ? (isRu ? 'Поставил(а) супер лайк' : 'Super layk bosdi') : (isRu ? 'Поставил(а) лайк' : 'Layk bosdi')}</div></div>
         </div>
         <button onclick="closeGenericModal(); switchTab('likes')" class="px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-600 text-xs font-bold shrink-0">${isRu ? 'Смотреть' : "Ko'rish"}</button>
+      </div>
+    `;
+  });
+
+  const seenViewers = new Set();
+  (views || []).forEach(v => {
+    if (seenViewers.has(v.viewer_id)) return;
+    seenViewers.add(v.viewer_id);
+    const u = map.get(v.viewer_id);
+    if (!u) return;
+    html += `
+      <div class="p-3 rounded-2xl bg-amber-50/60 border border-amber-200 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <img src="${u.photos?.[0] || ''}" class="w-10 h-10 rounded-full object-cover ${prem ? '' : 'blur-lock'}" />
+          <div class="min-w-0"><div class="font-bold text-xs truncate">👀 ${prem ? u.first_name : '****'}</div><div class="text-[11px] text-amber-700">${isRu ? 'Посмотрел(а) вашу анкету' : "Anketangizni ko'rdi"}</div></div>
+        </div>
+        <button onclick="closeGenericModal(); ${prem ? `openUserProfileModal('${u.id}')` : `switchTab('premium')`}" class="px-3 py-1.5 rounded-xl bg-white border border-amber-200 text-amber-800 text-xs font-bold shrink-0">${prem ? (isRu ? 'Профиль' : 'Profil') : 'Premium'}</button>
       </div>
     `;
   });
