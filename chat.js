@@ -201,7 +201,7 @@ async function loadChatMessages() {
     if (m.media_type === 'image') {
       content = `<img src="${m.media_url}" onclick="openLightbox(['${m.media_url}'], 0)" class="max-w-[210px] rounded-xl cursor-pointer" />`;
     } else if (m.media_type === 'video') {
-      content = `<video src="${m.media_url}" controls class="max-w-[220px] rounded-xl"></video>`;
+      content = `<video src="${m.media_url}" controls playsinline class="max-w-[220px] rounded-xl"></video>`;
     } else if (m.media_type === 'voice') {
       content = `<audio src="${m.media_url}" controls class="w-52 h-9"></audio>`;
     } else {
@@ -297,12 +297,19 @@ async function toggleVoiceRecord() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       voiceChunks = [];
-      mediaRecorder = new MediaRecorder(stream);
-      mediaRecorder.ondataavailable = e => voiceChunks.push(e.data);
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : (MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '');
+      mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      mediaRecorder.ondataavailable = e => {
+        if (e.data && e.data.size > 0) voiceChunks.push(e.data);
+      };
       mediaRecorder.onstop = async () => {
         stream.getTracks().forEach(t => t.stop());
-        const blob = new Blob(voiceChunks, { type: 'audio/webm' });
-        const file = new File([blob], `voice_${Date.now()}.webm`, { type: 'audio/webm' });
+        const actualType = mediaRecorder.mimeType || mimeType || 'audio/mp4';
+        const ext = actualType.includes('webm') ? 'webm' : 'm4a';
+        const blob = new Blob(voiceChunks, { type: actualType });
+        const file = new File([blob], `voice_${Date.now()}.${ext}`, { type: actualType });
         const url = await uploadMediaFile(file, 'chat_voices');
         await sb.from('messages').insert({
           sender_id: APP_STATE.profile.id,
@@ -523,7 +530,7 @@ async function openUserProfileModal(userId) {
         ${u.video_url ? `
           <div class="space-y-1.5 pt-1">
             <div class="text-xs font-bold text-slate-700">${isRu ? '🎥 Видео профиля' : '🎥 Profil videosi'}</div>
-            <video src="${u.video_url}" controls class="w-full rounded-2xl max-h-[320px] bg-black"></video>
+            <video src="${u.video_url}" controls playsinline class="w-full rounded-2xl max-h-[320px] bg-black"></video>
           </div>
         ` : ''}
 
