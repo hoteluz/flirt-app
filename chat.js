@@ -26,6 +26,22 @@ function playNotifSound() {
   } catch (e) {}
 }
 
+function scrollChatToBottom() {
+  const box = document.getElementById('chat-messages');
+  if (box) {
+    box.scrollTop = box.scrollHeight;
+  }
+}
+
+function syncChatViewportHeight() {
+  const roomEl = document.getElementById('chat-room-view');
+  if (!roomEl || roomEl.classList.contains('hidden')) return;
+  const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  roomEl.style.height = `${h}px`;
+  window.scrollTo(0, 0);
+  scrollChatToBottom();
+}
+
 function setFullscreenChatLayout(isRoomOpen) {
   const roomEl = document.getElementById('chat-room-view');
   const msgBox = document.getElementById('chat-messages');
@@ -34,19 +50,25 @@ function setFullscreenChatLayout(isRoomOpen) {
   const backBar = document.getElementById('universal-back-bar');
 
   if (isRoomOpen) {
+    document.body.style.overflow = 'hidden';
     if (headerEl) headerEl.classList.add('hidden');
     if (navEl) navEl.classList.add('hidden');
     if (backBar) backBar.classList.add('hidden');
     if (roomEl) {
-      roomEl.className = 'fixed inset-0 z-40 flex flex-col bg-[#effaf5] max-w-md mx-auto p-2.5 gap-2';
-      roomEl.style.height = '100dvh';
+      roomEl.className = 'fixed top-0 left-0 right-0 z-40 flex flex-col bg-[#effaf5] max-w-md mx-auto p-2.5 gap-2';
+      syncChatViewportHeight();
     }
     if (msgBox) {
       msgBox.className = 'flex-1 min-h-0 overflow-y-auto space-y-2.5 px-1 py-2';
       msgBox.style.height = 'auto';
       msgBox.style.maxHeight = 'none';
     }
+    if (window.visualViewport && !window._flirtVpBound) {
+      window.visualViewport.addEventListener('resize', syncChatViewportHeight);
+      window._flirtVpBound = true;
+    }
   } else {
+    document.body.style.overflow = '';
     if (headerEl) headerEl.classList.remove('hidden');
     if (navEl) navEl.classList.remove('hidden');
     if (roomEl) {
@@ -229,10 +251,8 @@ function bindChatTypingInput() {
     });
   });
   inp.addEventListener('focus', () => {
-    setTimeout(() => {
-      const box = document.getElementById('chat-messages');
-      if (box) box.scrollTop = box.scrollHeight;
-    }, 280);
+    setTimeout(syncChatViewportHeight, 120);
+    setTimeout(syncChatViewportHeight, 320);
   });
   inp.dataset.typingBound = '1';
 }
@@ -273,6 +293,47 @@ function openChatPartnerProfile() {
   }
 }
 
+function buildChatBubbleHtml(m) {
+  const isRu = APP_STATE.lang === 'ru';
+  const myId = APP_STATE.profile.id;
+  const mine = m.sender_id === myId;
+  let content = '';
+  if (m.media_type === 'image') {
+    content = `<img src="${m.media_url}" onload="scrollChatToBottom()" onclick="event.stopPropagation(); openLightbox(['${m.media_url}'], 0)" class="w-[210px] min-h-[140px] object-cover rounded-xl cursor-pointer bg-black/10" />`;
+  } else if (m.media_type === 'video') {
+    content = `
+      <div class="space-y-1.5" onclick="event.stopPropagation()">
+        <video src="${m.media_url}" controls playsinline onloadedmetadata="this.muted=false;this.volume=1;scrollChatToBottom()" onplay="this.muted=false;this.volume=1;" class="w-[240px] h-[200px] object-contain rounded-xl bg-black"></video>
+        <button type="button" onclick="openVideoFullscreen('${m.media_url}')" class="w-full py-1.5 rounded-lg ${mine ? 'bg-white/20 text-white' : 'bg-[#effaf5] text-teal-800 border border-[#dbece4]'} text-xs font-bold">
+          ⛶ ${isRu ? 'На весь экран' : 'Katta ekran'}
+        </button>
+      </div>`;
+  } else if (m.media_type === 'voice') {
+    content = `<audio src="${m.media_url}" controls onclick="event.stopPropagation()" class="w-52 h-9"></audio>`;
+  } else {
+    content = `<p class="text-sm break-words">${escapeHtml(m.text || '')}</p>`;
+  }
+
+  const time = new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const ticks = mine
+    ? (m.is_read
+      ? `<span class="text-sky-500 font-extrabold text-xs">✓✓</span>`
+      : `<span class="text-slate-400 font-bold">✓</span>`)
+    : '';
+
+  return `
+    <div class="flex flex-col ${mine ? 'items-end' : 'items-start'}">
+      <div onclick="openMessageActions('${m.id}', ${mine})"
+        class="max-w-[80%] rounded-2xl px-3.5 py-2 cursor-pointer active:scale-[0.98] transition ${mine ? 'bg-teal-600 text-white' : 'bg-white border border-[#dbece4] text-slate-900'} shadow-xs">
+        ${content}
+      </div>
+      <div class="flex items-center gap-1.5 mt-0.5 px-1 text-[10px] text-slate-400">
+        <span>${time}</span>${ticks}
+      </div>
+    </div>
+  `;
+}
+
 async function loadChatMessages() {
   const isRu = APP_STATE.lang === 'ru';
   const partner = APP_STATE.activeChatPartner;
@@ -299,46 +360,10 @@ async function loadChatMessages() {
     return;
   }
 
-  box.innerHTML = msgs.map(m => {
-    const mine = m.sender_id === myId;
-    let content = '';
-    if (m.media_type === 'image') {
-      content = `<img src="${m.media_url}" onclick="event.stopPropagation(); openLightbox(['${m.media_url}'], 0)" class="max-w-[210px] rounded-xl cursor-pointer" />`;
-    } else if (m.media_type === 'video') {
-      content = `
-        <div class="space-y-1.5" onclick="event.stopPropagation()">
-          <video src="${m.media_url}" controls playsinline onloadedmetadata="this.muted=false;this.volume=1;" onplay="this.muted=false;this.volume=1;" class="max-w-[240px] rounded-xl bg-black"></video>
-          <button type="button" onclick="openVideoFullscreen('${m.media_url}')" class="w-full py-1.5 rounded-lg ${mine ? 'bg-white/20 text-white' : 'bg-[#effaf5] text-teal-800 border border-[#dbece4]'} text-xs font-bold">
-            ⛶ ${isRu ? 'На весь экран' : 'Katta ekran'}
-          </button>
-        </div>`;
-    } else if (m.media_type === 'voice') {
-      content = `<audio src="${m.media_url}" controls onclick="event.stopPropagation()" class="w-52 h-9"></audio>`;
-    } else {
-      content = `<p class="text-sm break-words">${escapeHtml(m.text || '')}</p>`;
-    }
-
-    const time = new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const ticks = mine
-      ? (m.is_read
-        ? `<span class="text-sky-500 font-extrabold text-xs">✓✓</span>`
-        : `<span class="text-slate-400 font-bold">✓</span>`)
-      : '';
-
-    return `
-      <div class="flex flex-col ${mine ? 'items-end' : 'items-start'}">
-        <div onclick="openMessageActions('${m.id}', ${mine})"
-          class="max-w-[80%] rounded-2xl px-3.5 py-2 cursor-pointer active:scale-[0.98] transition ${mine ? 'bg-teal-600 text-white' : 'bg-white border border-[#dbece4] text-slate-900'} shadow-xs">
-          ${content}
-        </div>
-        <div class="flex items-center gap-1.5 mt-0.5 px-1 text-[10px] text-slate-400">
-          <span>${time}</span>${ticks}
-        </div>
-      </div>
-    `;
-  }).join('');
-
-  box.scrollTop = box.scrollHeight;
+  box.innerHTML = msgs.map(buildChatBubbleHtml).join('');
+  scrollChatToBottom();
+  requestAnimationFrame(scrollChatToBottom);
+  setTimeout(scrollChatToBottom, 180);
 }
 
 function openMessageActions(msgId, mine) {
@@ -391,13 +416,24 @@ async function sendTextMessage() {
   const picker = document.getElementById('chat-emoji-picker');
   if (picker) picker.classList.add('hidden');
 
-  await sb.from('messages').insert({
+  const { data } = await sb.from('messages').insert({
     sender_id: APP_STATE.profile.id,
     receiver_id: APP_STATE.activeChatPartner.id,
     text,
     media_type: 'text',
-  });
-  loadChatMessages();
+  }).select().single();
+
+  if (data) {
+    chatMsgCache[data.id] = data;
+    const box = document.getElementById('chat-messages');
+    if (box) {
+      if (Object.keys(chatMsgCache).length === 1) box.innerHTML = '';
+      box.insertAdjacentHTML('beforeend', buildChatBubbleHtml(data));
+      scrollChatToBottom();
+    }
+  } else {
+    loadChatMessages();
+  }
 }
 
 function toggleChatMediaMenu() {
