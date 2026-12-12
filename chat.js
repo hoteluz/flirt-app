@@ -28,11 +28,6 @@ function playNotifSound() {
   } catch (e) {}
 }
 
-function ensureGenericModalOnTop() {
-  const mg = document.getElementById('modal-generic');
-  if (mg) mg.style.zIndex = '9990';
-}
-
 function forceVideoUnmute(v) {
   if (!v) return;
   try {
@@ -40,6 +35,50 @@ function forceVideoUnmute(v) {
     v.defaultMuted = false;
     v.volume = 1;
   } catch (e) {}
+}
+
+function closeChatActionModal() {
+  const el = document.getElementById('flirt-msg-action-modal');
+  if (el) el.remove();
+}
+
+function showChatActionModal(title, bodyHtml) {
+  closeChatActionModal();
+  const overlay = document.createElement('div');
+  overlay.id = 'flirt-msg-action-modal';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,0.55);display:flex;align-items:flex-end;justify-content:center;padding:12px;';
+  overlay.onclick = (e) => {
+    if (e.target === overlay) closeChatActionModal();
+  };
+  overlay.innerHTML = `
+    <div style="width:100%;max-width:420px;background:#ffffff;border-radius:24px;padding:16px;box-shadow:0 20px 40px rgba(0,0,0,0.25);">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+        <div style="font-weight:800;font-size:15px;color:#0f172a;">${title}</div>
+        <button type="button" onclick="closeChatActionModal()" style="width:32px;height:32px;border-radius:999px;background:#f1f5f9;border:none;font-weight:700;color:#475569;cursor:pointer;">✕</button>
+      </div>
+      ${bodyHtml}
+    </div>
+  `;
+  document.body.appendChild(overlay);
+}
+
+function openVideoFullscreen(url) {
+  const old = document.getElementById('flirt-video-fs-modal');
+  if (old) old.remove();
+  const modal = document.createElement('div');
+  modal.id = 'flirt-video-fs-modal';
+  modal.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#000000;display:flex;flex-direction:column;align-items:center;justify-content:center;';
+  modal.innerHTML = `
+    <button type="button" onclick="document.getElementById('flirt-video-fs-modal')?.remove()" style="position:absolute;top:14px;right:14px;z-index:10;width:40px;height:40px;border-radius:999px;background:rgba(255,255,255,0.2);color:#fff;font-size:18px;font-weight:700;border:none;cursor:pointer;">✕</button>
+    <video id="flirt-fs-video-el" src="${url}" controls autoplay playsinline style="width:100%;height:100%;object-fit:contain;"></video>
+  `;
+  document.body.appendChild(modal);
+  const v = document.getElementById('flirt-fs-video-el');
+  if (v) {
+    forceVideoUnmute(v);
+    v.addEventListener('loadedmetadata', () => forceVideoUnmute(v));
+    v.addEventListener('play', () => forceVideoUnmute(v));
+  }
 }
 
 function scrollChatToBottom() {
@@ -326,6 +365,7 @@ async function openChatWithUser(user) {
 
 function closeChatRoom() {
   APP_STATE.activeChatPartner = null;
+  closeChatActionModal();
   const picker = document.getElementById('chat-emoji-picker');
   if (picker) picker.classList.add('hidden');
   renderChatTab();
@@ -426,41 +466,39 @@ function openMessageActions(msgId, mine) {
   if (!msg) return;
   const canEdit = mine && msg.media_type === 'text';
 
-  openGenericModal(isRu ? 'Действия с сообщением' : 'Xabar amallari', `
-    <div class="space-y-2.5">
+  showChatActionModal(isRu ? 'Действия с сообщением' : 'Xabar amallari', `
+    <div style="display:flex;flex-direction:column;gap:10px;">
       ${canEdit ? `
-        <button onclick="openEditMessageForm('${msgId}')" class="w-full py-3 rounded-2xl bg-teal-600 text-white font-bold text-sm">
+        <button type="button" onclick="openEditMessageForm('${msgId}')" style="width:100%;padding:13px;border-radius:16px;background:#0d9488;color:#ffffff;font-weight:700;font-size:14px;border:none;cursor:pointer;">
           ${isRu ? '✏️ Редактировать' : '✏️ Tahrirlash'}
         </button>
       ` : ''}
-      <button onclick="closeGenericModal(); deleteChatMessage('${msgId}', ${mine})" class="w-full py-3 rounded-2xl bg-rose-500 text-white font-bold text-sm">
+      <button type="button" onclick="closeChatActionModal(); deleteChatMessage('${msgId}', ${mine})" style="width:100%;padding:13px;border-radius:16px;background:#f43f5e;color:#ffffff;font-weight:700;font-size:14px;border:none;cursor:pointer;">
         ${isRu ? '🗑 Удалить' : "🗑 O'chirish"}
       </button>
     </div>
   `);
-  ensureGenericModalOnTop();
 }
 
 function openEditMessageForm(msgId) {
   const isRu = APP_STATE.lang === 'ru';
   const msg = chatMsgCache[msgId];
   if (!msg) return;
-  openGenericModal(isRu ? '✏️ Редактировать сообщение' : '✏️ Xabarni tahrirlash', `
-    <div class="space-y-3">
-      <textarea id="edit-msg-input" rows="3" class="w-full bg-[#effaf5] border border-[#dbece4] rounded-2xl p-3 text-sm outline-none">${escapeHtml(msg.text || '')}</textarea>
-      <button onclick="saveEditedMessage('${msgId}')" class="w-full py-3 rounded-2xl bg-teal-600 text-white font-bold text-sm">
+  showChatActionModal(isRu ? '✏️ Редактировать сообщение' : '✏️ Xabarni tahrirlash', `
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      <textarea id="edit-msg-input" rows="3" style="width:100%;background:#effaf5;border:1px solid #dbece4;border-radius:16px;padding:12px;font-size:14px;outline:none;box-sizing:border-box;">${escapeHtml(msg.text || '')}</textarea>
+      <button type="button" onclick="saveEditedMessage('${msgId}')" style="width:100%;padding:13px;border-radius:16px;background:#0d9488;color:#ffffff;font-weight:700;font-size:14px;border:none;cursor:pointer;">
         ${isRu ? 'Сохранить' : 'Saqlash'}
       </button>
     </div>
   `);
-  ensureGenericModalOnTop();
 }
 
 async function saveEditedMessage(msgId) {
   const newText = document.getElementById('edit-msg-input').value.trim();
   if (!newText) return;
   await sb.from('messages').update({ text: newText }).eq('id', msgId);
-  closeGenericModal();
+  closeChatActionModal();
   loadChatMessages();
 }
 
@@ -734,7 +772,6 @@ async function openNotifications() {
 
   if (!ids.length) {
     openGenericModal(title, `<p class="text-slate-500 text-center py-6">${isRu ? 'Новых уведомлений нет.' : 'Yangi bildirishnomalar yo‘q.'}</p>`);
-    ensureGenericModalOnTop();
     return;
   }
 
@@ -789,7 +826,6 @@ async function openNotifications() {
   });
 
   openGenericModal(title, html);
-  ensureGenericModalOnTop();
 }
 
 // --- 4. ALOHIDA FOYDALANUVCHI PROFIL SAHIFASI ---
