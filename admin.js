@@ -5,9 +5,16 @@
 const ADMIN_TELEGRAM_IDS = ['8495733514'];
 const ADMIN_REPLY_PREFIX = '__ADMIN_REPLY__:';
 const ADMIN_INBOX_SEEN_KEY = 'flirt_admin_inbox_seen_ts';
+const ADMIN_PAGE_SIZE = 20;
+
+let _adminSearchTimer = null;
 
 let ADMIN_CACHE = {
   users: [],
+  userMap: {},
+  totalFilteredUsers: 0,
+  page: 1,
+  counts: { all: 0, online: 0, premium: 0, blocked: 0 },
   payments: [],
   feedbacks: [],
   adminMessages: [],
@@ -69,6 +76,36 @@ function markInboxAsSeen() {
   });
   localStorage.setItem(ADMIN_INBOX_SEEN_KEY, String(maxTs));
   syncAdminNavTab();
+}
+
+function cacheUsersIntoMap(list) {
+  (list || []).forEach(u => {
+    if (u && u.id) ADMIN_CACHE.userMap[u.id] = u;
+  });
+}
+
+async function ensureUsersInMap(ids) {
+  const missing = Array.from(new Set((ids || []).filter(id => id && !ADMIN_CACHE.userMap[id])));
+  if (!missing.length || typeof sb === 'undefined') return;
+  const { data } = await sb.from('profiles').select('*').in('id', missing.slice(0, 100));
+  cacheUsersIntoMap(data);
+}
+
+// Tanishuv bo'limi tepasidagi "O'zbekiston bo'ylab barcha anketalar / 10/10" qatorini yashirish
+function hideTanishuvTopLimitBar() {
+  const divs = document.querySelectorAll('div');
+  for (let i = 0; i < divs.length; i++) {
+    const el = divs[i];
+    if (el.style.display === 'none') continue;
+    const txt = el.textContent || '';
+    if (
+      (/o['‘’`]?zbekiston\s+bo['‘’`]?ylab|по\s+всему\s+узбекистану/i.test(txt)) &&
+      !/barcha\s+viloyat|все\s+области|tanishuv/i.test(txt) &&
+      txt.length < 120
+    ) {
+      el.style.display = 'none';
+    }
+  }
 }
 
 // ==========================================
@@ -476,7 +513,7 @@ window.buyPremiumSubscription = async function (price) {
 };
 
 // ==========================================
-// 3. ADMIN PANEL
+// 3. ADMIN PANEL (100k+ server-side qidiruv va 20 tadan sahifalash)
 // ==========================================
 
 function isCurrentUserAdmin(profile) {
@@ -489,13 +526,18 @@ function isCurrentUserAdmin(profile) {
 }
 
 function getAdminNavButton() {
-  const byOnclick = document.querySelector('button[onclick*="premium"]');
-  if (byOnclick) return byOnclick;
-  const allBtns = Array.from(document.querySelectorAll('button'));
-  return (
-    allBtns.find(b => /obuna|подписк|premium|admin|админ/i.test(b.textContent || '') && b.closest('.fixed')) ||
-    null
-  );
+  const navBtn =
+    document.querySelector('button[onclick*="switchTab(\'premium\')"]') ||
+    document.querySelector('button[onclick*="switchTab(\\"premium\\")"]');
+  if (navBtn) return navBtn;
+  const fixedBars = Array.from(document.querySelectorAll('nav, .fixed'));
+  for (const bar of fixedBars) {
+    const found = Array.from(bar.querySelectorAll('button')).find(b =>
+      /obuna|подписк|admin|админ/i.test(b.textContent || '')
+    );
+    if (found) return found;
+  }
+  return null;
 }
 
 function syncAdminNavTab() {
@@ -597,6 +639,60 @@ async function renderAdminDashboardPage() {
   await loadAdminDashboardData(false);
 }
 
+async function fetchAdminUserCounts() {
+  if (typeof sb === 'undefined') return;
+  const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  const [allRes, onRes, premRes, blkRes] = await Promise.allSettled([
+    sb.from('profiles').select('id', { count: 'exact', head: true }),
+    sb.from('profiles').select('id', { count: 'exact', head: true }).gte('last_seen_at', fiveMinAgo),
+    sb.from('profiles').select('id', { count: 'exact', head: true }).eq('is_premium', true),
+    sb.from('profiles').select('id', { count: 'exact', head: true }).eq('is_blocked', true)
+  ]);
+
+  ADMIN_CACHE.counts = {
+    all: allRes.status === 'fulfilled' && allRes.value.count != null ? allRes.value.count : 0,
+    online: onRes.status === 'fulfilled' && onRes.value.count != null ? onRes.value.count : 0,
+    premium: premRes.status === 'fulfilled' && premRes.value.count != null ? premRes.value.count : 0,
+    blocked: blkRes.status === 'fulfilled' && blkRes.value.count != null ? blkRes.value.count : 0
+  };
+}
+
+async function fetchAdminUsersPage(pageNum) {
+  if (typeof sb === 'undefined') return;
+  const page = Math.max(1, Number(pageNum) || 1);
+  ADMIN_CACHE.page = page;
+
+  const from = (page - 1) * ADMIN_PAGE_SIZE;
+  const to = from + ADMIN_PAGE_SIZE - 1;
+  const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  const q = ADMIN_CACHE.query.trim();
+  const f = ADMIN_CACHE.filter;
+
+  let req = sb.from('profiles').select('*', { count: 'exact' });
+
+  if (f === 'online') req = req.gte('last_seen_at', fiveMinAgo);
+  else if (f === 'blocked') req = req.eq('is_blocked', true);
+
+  if (q) {
+    const safeQ = q.replace(/[,()]/g, ' ').trim();
+    if (/^\d+$/.test(safeQ)) {
+      req = req.or(`telegram_id.eq.${safeQ},first_name.ilike.%${safeQ}%,birth_region.ilike.%${safeQ}%`);
+    } else if (safeQ) {
+      req = req.or(`first_name.ilike.%${safeQ}%,birth_region.ilike.%${safeQ}%`);
+    }
+  }
+
+  const { data, count, error } = await req
+    .order('created_at', { ascending: false })
+    .range(from, to);
+
+  if (!error) {
+    ADMIN_CACHE.users = Array.isArray(data) ? data : [];
+    ADMIN_CACHE.totalFilteredUsers = count != null ? count : ADMIN_CACHE.users.length;
+    cacheUsersIntoMap(ADMIN_CACHE.users);
+  }
+}
+
 window.loadAdminDashboardData = async function (forceToast) {
   const body = document.getElementById('admin-dashboard-body');
   const refBtn = document.getElementById('admin-refresh-btn');
@@ -609,9 +705,10 @@ window.loadAdminDashboardData = async function (forceToast) {
   }
 
   try {
-    const [usersRes, payRes, fbRes, adminMsgRes, repRes, blocksRes, settingsRes] = await Promise.allSettled([
-      sb.from('profiles').select('*').order('created_at', { ascending: false }).limit(300),
-      sb.from('payments').select('*').order('created_at', { ascending: false }).limit(300),
+    const [, , payRes, fbRes, adminMsgRes, repRes, blocksRes, settingsRes] = await Promise.allSettled([
+      fetchAdminUserCounts(),
+      fetchAdminUsersPage(ADMIN_CACHE.page),
+      sb.from('payments').select('*').order('created_at', { ascending: false }).limit(500),
       sb.from('feedbacks').select('*').order('created_at', { ascending: false }).limit(100),
       sb.from('admin_messages').select('*').order('created_at', { ascending: false }).limit(100),
       sb.from('reports').select('*').order('created_at', { ascending: false }).limit(100),
@@ -619,8 +716,6 @@ window.loadAdminDashboardData = async function (forceToast) {
       sb.from('app_settings').select('*').limit(1).maybeSingle()
     ]);
 
-    ADMIN_CACHE.users =
-      usersRes.status === 'fulfilled' && Array.isArray(usersRes.value.data) ? usersRes.value.data : [];
     ADMIN_CACHE.payments =
       payRes.status === 'fulfilled' && Array.isArray(payRes.value.data) ? payRes.value.data : [];
     ADMIN_CACHE.feedbacks =
@@ -635,6 +730,14 @@ window.loadAdminDashboardData = async function (forceToast) {
     if (settingsRes.status === 'fulfilled' && settingsRes.value.data && typeof APP_STATE !== 'undefined') {
       APP_STATE.settings = { ...(APP_STATE.settings || {}), ...settingsRes.value.data };
     }
+
+    const neededIds = [
+      ...ADMIN_CACHE.feedbacks.map(x => x.user_id),
+      ...ADMIN_CACHE.adminMessages.map(x => x.user_id),
+      ...ADMIN_CACHE.reports.flatMap(x => [x.reporter_id, x.reported_id]),
+      ...ADMIN_CACHE.userBlocks.flatMap(x => [x.blocker_id, x.blocked_id])
+    ];
+    await ensureUsersInMap(neededIds);
 
     if (ADMIN_CACHE.section === 'inbox') {
       markInboxAsSeen();
@@ -711,10 +814,9 @@ function renderAdminDashboardBody() {
   if (!body) return;
 
   const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
-  const users = ADMIN_CACHE.users;
-  const totalUsers = users.length;
-  const onlineCount = users.filter(isAdminUserOnline).length;
-  const premCount = users.filter(isAdminUserPremium).length;
+  const totalUsers = ADMIN_CACHE.counts.all;
+  const onlineCount = ADMIN_CACHE.counts.online;
+  const premCount = ADMIN_CACHE.counts.premium;
   const unreadInbox = getUnreadInboxCount();
   const payTotals = getPaymentTotals();
 
@@ -734,12 +836,12 @@ function renderAdminDashboardBody() {
     <div class="grid grid-cols-2 gap-2.5">
       <div onclick="setAdminSection('users')" class="bg-white rounded-2xl p-3.5 border border-[#dbece4] shadow-sm cursor-pointer">
         <div class="text-[11px] text-slate-500 font-semibold">${isRu ? 'Всего пользователей' : 'Umumiy foydalanuvchilar'}</div>
-        <div class="text-xl font-extrabold text-slate-900 mt-0.5">${totalUsers}</div>
-        <div class="text-[11px] font-bold text-emerald-600 mt-0.5">● ${isRu ? 'Онлайн:' : 'Onlayn:'} ${onlineCount}</div>
+        <div class="text-xl font-extrabold text-slate-900 mt-0.5">${totalUsers.toLocaleString()}</div>
+        <div class="text-[11px] font-bold text-emerald-600 mt-0.5">● ${isRu ? 'Онлайн:' : 'Onlayn:'} ${onlineCount.toLocaleString()}</div>
       </div>
       <div onclick="setAdminSection('payments')" class="bg-white rounded-2xl p-3.5 border border-[#dbece4] shadow-sm cursor-pointer">
         <div class="text-[11px] text-slate-500 font-semibold">${isRu ? 'Premium и оплаты' : "Premium va to'lovlar"}</div>
-        <div class="text-xl font-extrabold text-amber-600 mt-0.5">👑 ${premCount}</div>
+        <div class="text-xl font-extrabold text-amber-600 mt-0.5">👑 ${premCount.toLocaleString()}</div>
         <div class="text-[11px] font-bold text-teal-700 mt-0.5">💳 ${payTotals.total.toLocaleString()} ${isRu ? 'сум' : "so'm"}</div>
       </div>
     </div>
@@ -821,15 +923,84 @@ window.setAdminSection = function (sec) {
   renderAdminDashboardBody();
 };
 
-window.setAdminUserFilter = function (f) {
+window.setAdminUserFilter = async function (f) {
   ADMIN_CACHE.filter = f;
+  ADMIN_CACHE.page = 1;
+  await fetchAdminUsersPage(1);
   renderAdminSectionContent();
 };
 
 window.filterAdminUsers = function (val) {
-  ADMIN_CACHE.query = (val || '').trim().toLowerCase();
-  renderAdminUsersList();
+  ADMIN_CACHE.query = val || '';
+  clearTimeout(_adminSearchTimer);
+  _adminSearchTimer = setTimeout(async () => {
+    ADMIN_CACHE.page = 1;
+    await fetchAdminUsersPage(1);
+    renderAdminUsersList();
+  }, 350);
 };
+
+window.goToAdminUsersPage = async function (pageNum) {
+  const totalPages = Math.max(1, Math.ceil(ADMIN_CACHE.totalFilteredUsers / ADMIN_PAGE_SIZE));
+  const target = Math.min(Math.max(1, Number(pageNum) || 1), totalPages);
+  await fetchAdminUsersPage(target);
+  renderAdminUsersList();
+  document.getElementById('admin-user-search')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+};
+
+window.jumpToAdminUsersPage = function () {
+  const val = document.getElementById('admin-page-jump-input')?.value;
+  if (val) goToAdminUsersPage(Number(val));
+};
+
+function buildPaginationHtml(currentPage, totalPages) {
+  if (totalPages <= 1) return '';
+  const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
+  const pages = new Set([1, totalPages, currentPage - 1, currentPage, currentPage + 1]);
+  const sorted = Array.from(pages).filter(p => p >= 1 && p <= totalPages).sort((a, b) => a - b);
+
+  let btns = `
+    <button onclick="goToAdminUsersPage(${currentPage - 1})" ${currentPage <= 1 ? 'disabled' : ''}
+      class="px-2.5 py-1.5 rounded-xl border border-[#dbece4] bg-white text-xs font-extrabold ${currentPage <= 1 ? 'opacity-40' : 'active:scale-95'}">‹</button>
+  `;
+
+  let prev = 0;
+  sorted.forEach(p => {
+    if (prev && p - prev > 1) {
+      btns += `<span class="px-1 text-xs text-slate-400 font-bold">…</span>`;
+    }
+    btns += `
+      <button onclick="goToAdminUsersPage(${p})"
+        class="min-w-[32px] py-1.5 px-2 rounded-xl text-xs font-extrabold ${
+          p === currentPage ? 'bg-teal-600 text-white shadow-sm' : 'bg-white border border-[#dbece4] text-slate-700'
+        }">${p.toLocaleString()}</button>
+    `;
+    prev = p;
+  });
+
+  btns += `
+    <button onclick="goToAdminUsersPage(${currentPage + 1})" ${currentPage >= totalPages ? 'disabled' : ''}
+      class="px-2.5 py-1.5 rounded-xl border border-[#dbece4] bg-white text-xs font-extrabold ${currentPage >= totalPages ? 'opacity-40' : 'active:scale-95'}">›</button>
+  `;
+
+  return `
+    <div class="bg-white rounded-2xl p-3 border border-[#dbece4] space-y-2.5 shadow-sm">
+      <div class="flex flex-wrap items-center justify-center gap-1">${btns}</div>
+      ${
+        totalPages > 5
+          ? `<div class="flex items-center justify-center gap-2 pt-1 border-t border-slate-100">
+              <span class="text-[11px] text-slate-500 font-bold">${isRu ? 'Стр.' : 'Sahifa:'}</span>
+              <input id="admin-page-jump-input" type="number" min="1" max="${totalPages}" placeholder="1..${totalPages}"
+                class="w-24 bg-[#effaf5] border border-[#dbece4] rounded-xl px-2.5 py-1 text-xs font-bold outline-none text-center" />
+              <button onclick="jumpToAdminUsersPage()" class="px-3 py-1 rounded-xl bg-teal-600 text-white text-xs font-bold">
+                ${isRu ? 'Перейти' : "O'tish"}
+              </button>
+            </div>`
+          : ''
+      }
+    </div>
+  `;
+}
 
 function renderAdminSectionContent() {
   const box = document.getElementById('admin-section-content');
@@ -838,27 +1009,22 @@ function renderAdminSectionContent() {
 
   if (ADMIN_CACHE.section === 'users') {
     const f = ADMIN_CACHE.filter;
-    const premCount = ADMIN_CACHE.users.filter(isAdminUserPremium).length;
-    const adminBlockedCount = ADMIN_CACHE.users.filter(u => !!u.is_blocked).length;
-    const blockedCount = adminBlockedCount + ADMIN_CACHE.userBlocks.length;
-    const onlineCount = ADMIN_CACHE.users.filter(isAdminUserOnline).length;
+    const c = ADMIN_CACHE.counts;
+    const blockedCount = c.blocked + ADMIN_CACHE.userBlocks.length;
 
     box.innerHTML = `
       <div class="space-y-3">
         <input id="admin-user-search" type="text" value="${ADMIN_CACHE.query.replace(/"/g, '&quot;')}"
           oninput="filterAdminUsers(this.value)"
-          placeholder="${isRu ? '🔍 Поиск по имени, региону или TG ID...' : "🔍 Ism, viloyat yoki TG ID bo'yicha..."}"
+          placeholder="${isRu ? '🔍 Поиск по базе: имя, регион или TG ID...' : "🔍 Bazadan qidirish: ism, viloyat yoki TG ID..."}"
           class="w-full bg-white border border-[#dbece4] rounded-2xl px-3.5 py-2.5 text-sm outline-none shadow-sm" />
 
         <div class="flex gap-1.5 overflow-x-auto pb-1">
           <button onclick="setAdminUserFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap ${f === 'all' ? 'bg-teal-600 text-white' : 'bg-white border border-[#dbece4] text-slate-600'}">
-            🆕 ${isRu ? 'Новые / Все' : 'Yangi / Barchasi'} (${ADMIN_CACHE.users.length})
+            🆕 ${isRu ? 'Новые / Все' : 'Yangi / Barchasi'} (${c.all})
           </button>
           <button onclick="setAdminUserFilter('online')" class="px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap ${f === 'online' ? 'bg-emerald-600 text-white' : 'bg-white border border-[#dbece4] text-slate-600'}">
-            ● ${isRu ? 'Онлайн' : 'Onlayn'} (${onlineCount})
-          </button>
-          <button onclick="setAdminUserFilter('premium')" class="px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap ${f === 'premium' ? 'bg-amber-500 text-white' : 'bg-white border border-[#dbece4] text-slate-600'}">
-            👑 Premium (${premCount})
+            ● ${isRu ? 'Онлайн' : 'Onlayn'} (${c.online})
           </button>
           <button onclick="setAdminUserFilter('blocked')" class="px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap ${f === 'blocked' ? 'bg-rose-600 text-white' : 'bg-white border border-[#dbece4] text-slate-600'}">
             🚫 ${isRu ? 'Заблокированные' : 'Bloklanganlar'} (${blockedCount})
@@ -875,9 +1041,18 @@ function renderAdminSectionContent() {
   if (ADMIN_CACHE.section === 'payments') {
     const totals = getPaymentTotals();
     const cur = isRu ? 'сум' : "so'm";
+    const premUsersCount = ADMIN_CACHE.counts.premium;
 
     box.innerHTML = `
       <div class="space-y-3">
+        <div class="bg-gradient-to-r from-amber-50 to-orange-50 rounded-2xl p-4 border border-amber-300 shadow-sm flex items-center justify-between">
+          <div>
+            <div class="text-xs font-extrabold text-amber-950">👑 ${isRu ? 'Количество Premium подписчиков' : "Premium obuna bo'lganlar soni"}</div>
+            <div class="text-[11px] text-amber-700 mt-0.5">💳 ${isRu ? 'Всего платежей:' : "Jami to'lovlar:"} ${ADMIN_CACHE.payments.length} ${isRu ? 'шт' : 'ta'}</div>
+          </div>
+          <div class="text-2xl font-extrabold text-amber-600">${premUsersCount.toLocaleString()}</div>
+        </div>
+
         <div class="grid grid-cols-2 gap-2">
           <div class="bg-white rounded-2xl p-3 border border-[#dbece4] shadow-sm text-center">
             <div class="text-[11px] text-slate-500 font-bold">📅 ${isRu ? 'За сегодня' : 'Kunlik tushum'}</div>
@@ -896,37 +1071,6 @@ function renderAdminSectionContent() {
             <div class="text-sm font-extrabold text-teal-700 mt-1">${totals.total.toLocaleString()} ${cur}</div>
           </div>
         </div>
-
-        ${
-          !ADMIN_CACHE.payments.length
-            ? `<div class="bg-white rounded-3xl p-6 border border-[#dbece4] text-center text-sm text-slate-400">${isRu ? 'История платежей пуста.' : "To'lovlar tarixi hozircha bo'sh."}</div>`
-            : `<div class="space-y-2.5">
-                ${ADMIN_CACHE.payments.map(pay => {
-                  const u = ADMIN_CACHE.users.find(x => x.id === pay.user_id);
-                  const photo = u?.photos?.[0] || 'https://placehold.co/100';
-                  const dateStr = pay.created_at ? new Date(pay.created_at).toLocaleString() : '';
-                  const amt = Number(pay.amount ?? pay.amount_uzs ?? pay.sum ?? 0).toLocaleString();
-                  const status = pay.status || 'pending';
-                  const isPaid = /paid|success|completed|active|approved|done/i.test(status);
-
-                  return `
-                    <div class="bg-white rounded-2xl p-3.5 border border-[#dbece4] shadow-sm flex items-center justify-between gap-2">
-                      <div class="flex items-center gap-2.5 min-w-0">
-                        <img src="${photo}" onerror="this.src='https://placehold.co/100'" class="w-11 h-11 rounded-2xl object-cover border border-[#dbece4] shrink-0" />
-                        <div class="min-w-0">
-                          <div class="font-extrabold text-sm text-slate-900 truncate">${u ? `${u.first_name}, ${u.age}` : (pay.user_id || 'User')}</div>
-                          <div class="text-xs font-bold text-teal-700">${amt} ${cur} · ${pay.provider || pay.method || 'Payme'}</div>
-                          <div class="text-[10px] text-slate-400">${dateStr}</div>
-                        </div>
-                      </div>
-                      <span class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold shrink-0 ${isPaid ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
-                        ${status}
-                      </span>
-                    </div>
-                  `;
-                }).join('')}
-              </div>`
-        }
       </div>
     `;
     return;
@@ -949,7 +1093,7 @@ function renderAdminSectionContent() {
         </button>
         ${combined.map(item => {
           const uid = item.user_id || item.sender_id;
-          const author = ADMIN_CACHE.users.find(u => u.id === uid);
+          const author = ADMIN_CACHE.userMap[uid] || ADMIN_CACHE.users.find(u => u.id === uid);
           const photo = author?.photos?.[0] || 'https://placehold.co/100';
           const dateStr = item.created_at ? new Date(item.created_at).toLocaleString() : '';
           const rawText = String(item.message || item.text || item.content || '');
@@ -1006,8 +1150,8 @@ function renderAdminSectionContent() {
     box.innerHTML = `
       <div class="space-y-2.5">
         ${ADMIN_CACHE.reports.map(rep => {
-          const target = ADMIN_CACHE.users.find(u => u.id === rep.reported_id);
-          const reporter = ADMIN_CACHE.users.find(u => u.id === rep.reporter_id);
+          const target = ADMIN_CACHE.userMap[rep.reported_id] || ADMIN_CACHE.users.find(u => u.id === rep.reported_id);
+          const reporter = ADMIN_CACHE.userMap[rep.reporter_id] || ADMIN_CACHE.users.find(u => u.id === rep.reporter_id);
           const photo = target?.photos?.[0] || 'https://placehold.co/100';
           const dateStr = rep.created_at ? new Date(rep.created_at).toLocaleString() : '';
 
@@ -1090,24 +1234,18 @@ function renderAdminUsersList() {
   if (!listEl) return;
 
   const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
-  const q = ADMIN_CACHE.query;
   const f = ADMIN_CACHE.filter;
-
-  const filtered = ADMIN_CACHE.users.filter(u => {
-    if (f === 'online' && !isAdminUserOnline(u)) return false;
-    if (f === 'premium' && !isAdminUserPremium(u)) return false;
-    if (f === 'blocked' && !u.is_blocked) return false;
-    if (q) {
-      const hay = `${u.first_name || ''} ${u.birth_region || ''} ${u.telegram_id || ''} ${u.id || ''}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  const pageUsers = ADMIN_CACHE.users;
+  const totalPages = Math.max(1, Math.ceil(ADMIN_CACHE.totalFilteredUsers / ADMIN_PAGE_SIZE));
 
   let html = '';
 
-  if (filtered.length) {
-    html += filtered.map(u => {
+  if (pageUsers.length) {
+    html += `<div class="text-[11px] font-bold text-slate-500 px-1">
+      ${isRu ? 'Найдено:' : 'Topildi:'} <b>${ADMIN_CACHE.totalFilteredUsers.toLocaleString()}</b> · ${isRu ? 'Стр.' : 'Sahifa'} ${ADMIN_CACHE.page}/${totalPages}
+    </div>`;
+
+    html += pageUsers.map(u => {
       const photo = u.photos?.[0] || 'https://placehold.co/100';
       const prem = isAdminUserPremium(u);
       const online = isAdminUserOnline(u);
@@ -1150,6 +1288,8 @@ function renderAdminUsersList() {
         </div>
       `;
     }).join('');
+
+    html += buildPaginationHtml(ADMIN_CACHE.page, totalPages);
   }
 
   if (f === 'blocked' && ADMIN_CACHE.userBlocks.length) {
@@ -1159,8 +1299,8 @@ function renderAdminUsersList() {
           🔒 ${isRu ? 'Взаимные блокировки пользователей' : "Foydalanuvchilar o'rtasidagi bloklar"}
         </div>
         ${ADMIN_CACHE.userBlocks.map(b => {
-          const blocker = ADMIN_CACHE.users.find(u => u.id === b.blocker_id);
-          const blockedU = ADMIN_CACHE.users.find(u => u.id === b.blocked_id);
+          const blocker = ADMIN_CACHE.userMap[b.blocker_id];
+          const blockedU = ADMIN_CACHE.userMap[b.blocked_id];
           return `
             <div class="bg-white rounded-2xl p-3 border border-rose-200 flex items-center justify-between gap-2">
               <div class="text-xs min-w-0">
@@ -1185,7 +1325,7 @@ function renderAdminUsersList() {
 
 window.openAdminDirectReplyModal = function (userId) {
   const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
-  const u = ADMIN_CACHE.users.find(x => x.id === userId);
+  const u = ADMIN_CACHE.userMap[userId] || ADMIN_CACHE.users.find(x => x.id === userId);
 
   const old = document.getElementById('flirt-admin-reply-modal');
   if (old) old.remove();
@@ -1233,8 +1373,8 @@ window.sendAdminDirectReply = async function (userId) {
 window.openAdminReportChat = async function (user1Id, user2Id) {
   if (typeof sb === 'undefined') return;
   const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
-  const u1 = ADMIN_CACHE.users.find(u => u.id === user1Id);
-  const u2 = ADMIN_CACHE.users.find(u => u.id === user2Id);
+  const u1 = ADMIN_CACHE.userMap[user1Id] || ADMIN_CACHE.users.find(u => u.id === user1Id);
+  const u2 = ADMIN_CACHE.userMap[user2Id] || ADMIN_CACHE.users.find(u => u.id === user2Id);
 
   const old = document.getElementById('flirt-admin-chat-modal');
   if (old) old.remove();
@@ -1387,6 +1527,7 @@ window.adminTogglePremium = async function (userId, currentlyPrem) {
       target.is_premium = nextVal;
       target.premium_until = until;
     }
+    await fetchAdminUserCounts();
     renderAdminDashboardBody();
   }
 };
@@ -1399,6 +1540,7 @@ window.adminToggleBlock = async function (userId, currentlyBlocked) {
   if (!error) {
     const target = ADMIN_CACHE.users.find(u => u.id === userId);
     if (target) target.is_blocked = nextVal;
+    await fetchAdminUserCounts();
     renderAdminDashboardBody();
   }
 };
@@ -1411,22 +1553,27 @@ window.adminDeleteUser = async function (userId) {
   const { error } = await sb.from('profiles').delete().eq('id', userId);
   if (!error) {
     ADMIN_CACHE.users = ADMIN_CACHE.users.filter(u => u.id !== userId);
+    delete ADMIN_CACHE.userMap[userId];
+    await fetchAdminUserCounts();
     renderAdminDashboardBody();
   }
 };
 
 document.addEventListener('DOMContentLoaded', () => {
+  hideTanishuvTopLimitBar();
   if (ensureAdminState()) {
     loadAdminDashboardData(false);
   }
 });
 window.addEventListener('load', () => {
+  hideTanishuvTopLimitBar();
   ensureAdminState();
 });
 
 let _adminBootTries = 0;
 const _adminBootWatcher = setInterval(() => {
   _adminBootTries++;
+  hideTanishuvTopLimitBar();
   if (ensureAdminState()) {
     if (typeof renderProfileTab === 'function' && document.getElementById('profile-summary-card')) {
       renderProfileTab();
