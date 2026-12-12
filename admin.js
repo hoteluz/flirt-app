@@ -3,6 +3,7 @@
 // ==========================================
 
 const ADMIN_TELEGRAM_IDS = ['8495733514'];
+const ADMIN_REPLY_PREFIX = '__ADMIN_REPLY__:';
 
 let ADMIN_CACHE = {
   users: [],
@@ -40,6 +41,13 @@ function getSettingKey(regex, fallback, excludeRegex) {
     Object.keys(s).find(k => regex.test(k) && (!excludeRegex || !excludeRegex.test(k))) ||
     fallback
   );
+}
+
+function getUserInboxCount() {
+  const userMsgs = ADMIN_CACHE.adminMessages.filter(
+    m => !String(m.message || '').startsWith(ADMIN_REPLY_PREFIX)
+  );
+  return userMsgs.length + ADMIN_CACHE.feedbacks.length;
 }
 
 // ==========================================
@@ -242,7 +250,7 @@ window.submitFeedback = async function () {
   }
 };
 
-window.openAdminContactModal = function () {
+window.openAdminContactModal = async function () {
   const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
   const s = (typeof APP_STATE !== 'undefined' && APP_STATE.settings) || {};
   const phoneKey = getSettingKey(/phone|telefon|raqam/i, 'admin_phone', /telegram/i);
@@ -250,6 +258,42 @@ window.openAdminContactModal = function () {
   const phone = s[phoneKey] || '';
   const tg = s[tgKey] || '';
   const tgLink = tg ? `https://t.me/${tg.replace(/^@/, '')}` : '';
+
+  let historyHtml = '';
+  if (APP_STATE?.profile?.id && typeof sb !== 'undefined') {
+    const { data: rows } = await sb
+      .from('admin_messages')
+      .select('*')
+      .eq('user_id', APP_STATE.profile.id)
+      .order('created_at', { ascending: true })
+      .limit(50);
+
+    if (rows && rows.length) {
+      historyHtml = `
+        <div class="max-h-48 overflow-y-auto space-y-2 p-2.5 rounded-2xl bg-[#effaf5] border border-[#dbece4]">
+          ${rows
+            .map(r => {
+              const raw = String(r.message || '');
+              const isAdminReply = raw.startsWith(ADMIN_REPLY_PREFIX);
+              const cleanTxt = isAdminReply ? raw.slice(ADMIN_REPLY_PREFIX.length) : raw;
+              const timeStr = r.created_at ? new Date(r.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+              return `
+                <div class="flex ${isAdminReply ? 'justify-start' : 'justify-end'}">
+                  <div class="max-w-[85%] rounded-2xl px-3 py-2 text-xs ${
+                    isAdminReply ? 'bg-white border border-teal-200 text-slate-800' : 'bg-teal-600 text-white'
+                  }">
+                    <div class="text-[10px] font-extrabold opacity-75 mb-0.5">${isAdminReply ? '🛡️ Admin' : (isRu ? 'Вы' : 'Siz')}</div>
+                    <div class="whitespace-pre-wrap">${cleanTxt}</div>
+                    <div class="text-[9px] opacity-60 mt-0.5 text-right">${timeStr}</div>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+    }
+  }
 
   openGenericModal(
     isRu ? '📞 Связаться с админом' : "📞 Admin bilan bog'lanish",
@@ -265,6 +309,7 @@ window.openAdminContactModal = function () {
           ? `<a href="${tgLink}" target="_blank" class="block p-3 rounded-2xl bg-[#effaf5] border border-[#dbece4] text-sm font-bold text-sky-700">✈️ Telegram: ${tg}</a>`
           : ''
       }
+      ${historyHtml}
       <div class="pt-1 space-y-2">
         <div class="text-xs font-bold text-slate-600">${isRu ? 'Написать сообщение админу:' : 'Adminga xabar yozish:'}</div>
         <textarea id="admin-contact-msg" rows="3" placeholder="${isRu ? 'Опишите ваш вопрос...' : 'Savolingizni yozing...'}" class="w-full bg-[#effaf5] border border-[#dbece4] rounded-2xl p-3 text-sm outline-none"></textarea>
@@ -415,7 +460,7 @@ function syncAdminNavTab() {
 
   const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
   const labelText = isRu ? 'Админ' : 'Admin';
-  const unreadInbox = ADMIN_CACHE.adminMessages.length + ADMIN_CACHE.feedbacks.length;
+  const unreadInbox = getUserInboxCount();
 
   if (
     btn.dataset.adminLabel === labelText &&
@@ -431,7 +476,11 @@ function syncAdminNavTab() {
   btn.innerHTML = `
     <span class="text-lg leading-none">🛡️</span>
     <span class="text-[10px] font-bold mt-0.5">${labelText}</span>
-    ${unreadInbox > 0 ? `<span class="absolute top-1 right-2 w-2 h-2 rounded-full bg-rose-500"></span>` : ''}
+    ${
+      unreadInbox > 0
+        ? `<span class="absolute -top-0.5 right-1 min-w-[20px] h-[20px] px-1.5 rounded-full bg-rose-600 text-white text-[11px] font-extrabold flex items-center justify-center shadow-md border-2 border-white">${unreadInbox}</span>`
+        : ''
+    }
   `;
 }
 
@@ -506,7 +555,7 @@ async function renderAdminDashboardPage() {
 window.loadAdminDashboardData = async function (forceToast) {
   const body = document.getElementById('admin-dashboard-body');
   const refBtn = document.getElementById('admin-refresh-btn');
-  if (!body || typeof sb === 'undefined') return;
+  if (typeof sb === 'undefined') return;
   const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
 
   if (refBtn) {
@@ -543,13 +592,13 @@ window.loadAdminDashboardData = async function (forceToast) {
     }
 
     syncAdminNavTab();
-    renderAdminDashboardBody();
+    if (body) renderAdminDashboardBody();
     if (forceToast) {
       adminToast(isRu ? 'Данные обновлены ✓' : "Ma'lumotlar yangilandi ✓");
     }
   } catch (err) {
     console.error('Admin load error:', err);
-    adminToast((isRu ? 'Ошибка: ' : 'Xatolik: ') + (err?.message || err), true);
+    if (body) adminToast((isRu ? 'Ошибка: ' : 'Xatolik: ') + (err?.message || err), true);
   } finally {
     if (refBtn) {
       refBtn.disabled = false;
@@ -613,7 +662,7 @@ function renderAdminDashboardBody() {
   const totalUsers = users.length;
   const onlineCount = users.filter(isAdminUserOnline).length;
   const premCount = users.filter(isAdminUserPremium).length;
-  const inboxCount = ADMIN_CACHE.adminMessages.length + ADMIN_CACHE.feedbacks.length;
+  const inboxCount = getUserInboxCount();
 
   const s = (typeof APP_STATE !== 'undefined' && APP_STATE.settings) || {};
   const currentPrice = Number(s.premium_price_uzs || 45000);
@@ -695,8 +744,9 @@ function renderAdminDashboardBody() {
       <button onclick="setAdminSection('payments')" class="py-2 px-1 rounded-xl text-[11px] font-extrabold ${ADMIN_CACHE.section === 'payments' ? 'bg-teal-600 text-white' : 'text-slate-600'}">
         💳 ${isRu ? 'Оплаты' : "To'lov"} (${ADMIN_CACHE.payments.length})
       </button>
-      <button onclick="setAdminSection('inbox')" class="py-2 px-1 rounded-xl text-[11px] font-extrabold ${ADMIN_CACHE.section === 'inbox' ? 'bg-teal-600 text-white' : 'text-slate-600'}">
-        📩 ${isRu ? 'Письма' : 'Xabar'} (${inboxCount})
+      <button onclick="setAdminSection('inbox')" class="py-2 px-1 rounded-xl text-[11px] font-extrabold flex items-center justify-center gap-1 ${ADMIN_CACHE.section === 'inbox' ? 'bg-teal-600 text-white' : 'text-slate-600'}">
+        📩 ${isRu ? 'Письма' : 'Xabar'}
+        ${inboxCount > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold">${inboxCount}</span>` : '(0)'}
       </button>
       <button onclick="setAdminSection('reports')" class="py-2 px-1 rounded-xl text-[11px] font-extrabold ${ADMIN_CACHE.section === 'reports' ? 'bg-teal-600 text-white' : 'text-slate-600'}">
         🚨 ${isRu ? 'Жалобы' : 'Shikoyat'} (${ADMIN_CACHE.reports.length})
@@ -842,35 +892,41 @@ function renderAdminSectionContent() {
           const author = ADMIN_CACHE.users.find(u => u.id === uid);
           const photo = author?.photos?.[0] || 'https://placehold.co/100';
           const dateStr = item.created_at ? new Date(item.created_at).toLocaleString() : '';
-          const text = item.message || item.text || item.content || '';
+          const rawText = String(item.message || item.text || item.content || '');
+          const isAdminReply = rawText.startsWith(ADMIN_REPLY_PREFIX);
+          const text = isAdminReply ? rawText.slice(ADMIN_REPLY_PREFIX.length) : rawText;
 
           return `
-            <div class="bg-white rounded-2xl p-3.5 border border-[#dbece4] shadow-sm space-y-2.5">
+            <div class="bg-white rounded-2xl p-3.5 border ${isAdminReply ? 'border-teal-300 bg-teal-50/30' : 'border-[#dbece4]'} shadow-sm space-y-2.5">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2.5 cursor-pointer" onclick="${author ? `openUserProfileModal('${author.id}')` : ''}">
                   <img src="${photo}" onerror="this.src='https://placehold.co/100'" class="w-10 h-10 rounded-full object-cover border border-[#dbece4]" />
                   <div>
-                    <div class="font-extrabold text-xs text-slate-900">${author ? `${author.first_name}, ${author.age}` : (uid || 'User')}</div>
+                    <div class="font-extrabold text-xs text-slate-900">
+                      ${isAdminReply ? `🛡️ Admin → ${author ? author.first_name : uid}` : (author ? `${author.first_name}, ${author.age}` : (uid || 'User'))}
+                    </div>
                     <div class="text-[10px] text-slate-400">${dateStr}</div>
                   </div>
                 </div>
-                <span class="px-2 py-0.5 rounded-lg bg-teal-50 text-teal-700 text-[10px] font-bold">
-                  ${item._src === 'admin_messages' ? (isRu ? 'Админу' : 'Adminga') : (isRu ? 'Отзыв' : 'Fikr')}
+                <span class="px-2 py-0.5 rounded-lg ${isAdminReply ? 'bg-emerald-100 text-emerald-800' : 'bg-teal-50 text-teal-700'} text-[10px] font-bold">
+                  ${isAdminReply ? (isRu ? 'Ваш ответ' : 'Javobingiz') : (item._src === 'admin_messages' ? (isRu ? 'Админу' : 'Adminga') : (isRu ? 'Отзыв' : 'Fikr'))}
                 </span>
               </div>
 
               <p class="text-sm text-slate-800 bg-[#effaf5] rounded-xl p-2.5 whitespace-pre-wrap">${text}</p>
 
-              ${author ? `
-                <div class="flex gap-2">
-                  <button onclick="openChatWithId('${author.id}')" class="flex-1 py-2 rounded-xl bg-teal-600 text-white text-xs font-extrabold">
-                    💬 ${isRu ? 'Ответить в чате' : 'Chatda javob berish'}
-                  </button>
-                  <button onclick="openUserProfileModal('${author.id}')" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">
-                    👁️ ${isRu ? 'Профиль' : 'Profil'}
-                  </button>
-                </div>
-              ` : ''}
+              ${
+                author && !isAdminReply
+                  ? `<div class="flex gap-2">
+                      <button onclick="openAdminDirectReplyModal('${author.id}')" class="flex-1 py-2 rounded-xl bg-teal-600 text-white text-xs font-extrabold">
+                        💬 ${isRu ? 'Ответить' : 'Javob berish'}
+                      </button>
+                      <button onclick="openUserProfileModal('${author.id}')" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">
+                        👁️ ${isRu ? 'Профиль' : 'Profil'}
+                      </button>
+                    </div>`
+                  : ''
+              }
             </div>
           `;
         }).join('')}
@@ -987,7 +1043,7 @@ function renderAdminUsersList() {
 
           <div class="grid grid-cols-5 gap-1.5 pt-1 border-t border-slate-100">
             <button onclick="openUserProfileModal('${u.id}')" class="py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">👁️ ${isRu ? 'Проф.' : 'Profil'}</button>
-            <button onclick="openChatWithId('${u.id}')" class="py-1.5 rounded-xl bg-teal-50 text-teal-700 text-xs font-bold">💬 ${isRu ? 'Чат' : 'Xabar'}</button>
+            <button onclick="openAdminDirectReplyModal('${u.id}')" class="py-1.5 rounded-xl bg-teal-50 text-teal-700 text-xs font-bold">💬 ${isRu ? 'Чат' : 'Xabar'}</button>
             <button onclick="adminTogglePremium('${u.id}', ${prem})" class="py-1.5 rounded-xl ${prem ? 'bg-amber-400 text-slate-950' : 'bg-amber-50 text-amber-700'} text-xs font-bold">👑</button>
             <button onclick="adminToggleBlock('${u.id}', ${blocked})" class="py-1.5 rounded-xl ${blocked ? 'bg-emerald-600 text-white' : 'bg-rose-50 text-rose-600'} text-xs font-bold">
               ${blocked ? '✅' : '🚫'}
@@ -1029,6 +1085,53 @@ function renderAdminUsersList() {
 
   listEl.innerHTML = html;
 }
+
+window.openAdminDirectReplyModal = function (userId) {
+  const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
+  const u = ADMIN_CACHE.users.find(x => x.id === userId);
+
+  const old = document.getElementById('flirt-admin-reply-modal');
+  if (old) old.remove();
+
+  const modal = document.createElement('div');
+  modal.id = 'flirt-admin-reply-modal';
+  modal.className = 'fixed inset-0 z-[99999] bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4';
+  modal.innerHTML = `
+    <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-4 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <div class="font-extrabold text-sm text-teal-800">
+          🛡️ ${isRu ? 'Ответ пользователю:' : 'Foydalanuvchiga javob:'} ${u ? `${u.first_name}, ${u.age}` : userId}
+        </div>
+        <button onclick="document.getElementById('flirt-admin-reply-modal')?.remove()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-700 font-bold">✕</button>
+      </div>
+      <textarea id="admin-direct-reply-text" rows="4" placeholder="${isRu ? 'Напишите ответ от имени админа...' : 'Admin nomidan javob yozing...'}"
+        class="w-full bg-[#effaf5] border border-[#dbece4] rounded-2xl p-3 text-sm outline-none"></textarea>
+      <button onclick="sendAdminDirectReply('${userId}')" class="w-full py-3 rounded-2xl bg-teal-600 text-white font-extrabold text-sm active:scale-95">
+        ➤ ${isRu ? 'Отправить ответ' : 'Javobni yuborish'}
+      </button>
+    </div>
+  `;
+  document.body.appendChild(modal);
+};
+
+window.sendAdminDirectReply = async function (userId) {
+  const txt = (document.getElementById('admin-direct-reply-text')?.value || '').trim();
+  if (!txt || typeof sb === 'undefined') return;
+  const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
+
+  const { error } = await sb.from('admin_messages').insert({
+    user_id: userId,
+    message: ADMIN_REPLY_PREFIX + txt
+  });
+
+  if (!error) {
+    document.getElementById('flirt-admin-reply-modal')?.remove();
+    adminToast(isRu ? 'Ответ отправлен ✓' : 'Javob yuborildi ✓');
+    loadAdminDashboardData(false);
+  } else {
+    adminToast(error.message, true);
+  }
+};
 
 window.openAdminReportChat = async function (user1Id, user2Id) {
   if (typeof sb === 'undefined') return;
@@ -1216,7 +1319,9 @@ window.adminDeleteUser = async function (userId) {
 };
 
 document.addEventListener('DOMContentLoaded', () => {
-  ensureAdminState();
+  if (ensureAdminState()) {
+    loadAdminDashboardData(false);
+  }
 });
 window.addEventListener('load', () => {
   ensureAdminState();
