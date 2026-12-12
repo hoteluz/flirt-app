@@ -86,7 +86,17 @@ window.renderProfileTab = function () {
   const box = document.getElementById('profile-summary-card');
   if (!box) return;
 
-  const price = Number(APP_STATE?.settings?.premium_price_uzs || 45000);
+  const s = (typeof APP_STATE !== 'undefined' && APP_STATE.settings) || {};
+  const price = Number(s.premium_price_uzs || 45000);
+  const swipeKey = getSettingKey(/swipe/i, 'free_daily_swipes');
+  const superKey = getSettingKey(/super/i, 'free_daily_super_likes');
+  const maxLikes = Number(s[swipeKey] ?? 10);
+  const maxSuper = prem ? 3 : Number(s[superKey] ?? 1);
+
+  const usedLikes = Number(APP_STATE?.dailySwipesUsed ?? p.daily_swipes_used ?? 0);
+  const usedSuper = Number(APP_STATE?.dailySuperUsed ?? p.daily_super_used ?? 0);
+  const leftLikes = Math.max(0, maxLikes - usedLikes);
+  const leftSuper = Math.max(0, maxSuper - usedSuper);
 
   box.innerHTML = `
     <div class="bg-white rounded-3xl p-4 border border-[#dbece4] shadow-sm space-y-4">
@@ -112,12 +122,26 @@ window.renderProfileTab = function () {
         </div>
       </div>
 
+      <div class="p-3 rounded-2xl bg-[#effaf5] border border-[#dbece4] flex items-center justify-between gap-2 text-xs">
+        <div class="font-bold text-slate-700">
+          ⏱️ ${isRu ? 'Лимит за 24ч:' : '24 soatlik limit:'}
+        </div>
+        <div class="flex items-center gap-2 font-extrabold">
+          <span class="px-2 py-1 rounded-lg bg-white border border-[#dbece4] text-rose-600">
+            ❤️ ${prem ? '∞' : `${leftLikes}/${maxLikes}`}
+          </span>
+          <span class="px-2 py-1 rounded-lg bg-white border border-[#dbece4] text-amber-600">
+            ⭐ ${leftSuper}/${maxSuper}
+          </span>
+        </div>
+      </div>
+
       <div onclick="switchTab('premium')" class="p-3 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 flex items-center justify-between cursor-pointer">
         <div>
           <div class="text-xs font-extrabold text-amber-900">${isRu ? '👑 Premium подписка' : '👑 Premium obunasi'}</div>
           <div class="text-[11px] text-amber-700">${
             prem
-              ? isRu ? 'Подписка активна · Безлимит' : 'Obuna faol · Cheksiz svayp'
+              ? isRu ? 'Подписка активна · Безлимит лайков' : 'Obuna faol · Cheksiz layk'
               : `${price.toLocaleString()} ${isRu ? 'сум / мес' : "so'm / oy"}`
           }</div>
         </div>
@@ -379,7 +403,7 @@ function renderNormalPremiumPage(showBackToAdmin) {
   const price = Number(s.premium_price_uzs || 45000);
   const swipeKey = getSettingKey(/swipe/i, 'free_daily_swipes');
   const superKey = getSettingKey(/super/i, 'free_daily_super_likes');
-  const freeSwipes = Number(s[swipeKey] ?? 10);
+  const freeLikes = Number(s[swipeKey] ?? 10);
   const freeSuper = Number(s[superKey] ?? 1);
 
   container.innerHTML = `
@@ -398,7 +422,7 @@ function renderNormalPremiumPage(showBackToAdmin) {
           <span class="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-600 text-[11px] font-bold">${isRu ? 'Лимит 24ч' : '24 soatlik limit'}</span>
         </div>
         <ul class="space-y-1.5 text-xs text-slate-600">
-          <li>• ${isRu ? 'Свайпы:' : 'Svayp qilish:'} <b>${freeSwipes} ${isRu ? 'шт' : 'ta'}</b></li>
+          <li>• ${isRu ? 'Лайки:' : 'Layk bosish:'} <b>${freeLikes} ${isRu ? 'шт' : 'ta'}</b></li>
           <li>• ${isRu ? 'Супер лайки:' : 'Super layk:'} <b>${freeSuper} ${isRu ? 'шт' : 'ta'}</b></li>
           <li>• ${isRu ? 'Лайки и гости:' : 'Layk bosganlar va mehmonlar:'} ${isRu ? 'Скрыто (размыто)' : 'Xira (yopiq)'}</li>
         </ul>
@@ -410,7 +434,7 @@ function renderNormalPremiumPage(showBackToAdmin) {
           <span class="px-2.5 py-1 rounded-xl bg-amber-400 text-slate-950 text-xs font-extrabold">${price.toLocaleString()} ${isRu ? 'сум / мес' : "so'm / oy"}</span>
         </div>
         <ul class="space-y-1.5 text-xs text-amber-900 font-medium">
-          <li>✓ ${isRu ? 'Безлимитные свайпы' : 'Cheksiz svayp qilish'}</li>
+          <li>✓ ${isRu ? 'Безлимитные лайки' : 'Cheksiz layk bosish'}</li>
           <li>✓ ${isRu ? 'Просмотр всех лайков и гостей + чат' : "Kim layk bosgani va mehmonlarni ko'rish + yozish"}</li>
           <li>✓ ${isRu ? 'Анкета выше в поиске' : 'Qidiruvda anketangiz tepada ketma-ket turishi'}</li>
           <li>✓ ${isRu ? '3 Супер лайка каждые 24 часа' : '24 soatda 3 ta Super layk'}</li>
@@ -701,7 +725,7 @@ function renderAdminDashboardBody() {
   const phoneKey = getSettingKey(/phone|telefon|raqam/i, 'admin_phone', /telegram/i);
   const tgKey = getSettingKey(/telegram|tg/i, 'admin_telegram');
 
-  const freeSwipes = Number(s[swipeKey] ?? 10);
+  const freeLikes = Number(s[swipeKey] ?? 10);
   const freeSuper = Number(s[superKey] ?? 1);
   const adminPhone = s[phoneKey] || '';
   const adminTg = s[tgKey] || '';
@@ -733,8 +757,8 @@ function renderAdminDashboardBody() {
       <div class="text-xs font-extrabold text-slate-800">🆓 ${isRu ? 'Лимиты бесплатного тарифа (24ч)' : 'Bepul tarif limitlari (24 soat)'}</div>
       <div class="grid grid-cols-2 gap-2">
         <div>
-          <label class="text-[10px] font-bold text-slate-500">${isRu ? 'Свайпы' : 'Svayplar'}</label>
-          <input id="admin-free-swipes-input" type="number" value="${freeSwipes}"
+          <label class="text-[10px] font-bold text-slate-500">${isRu ? 'Лайки' : 'Layklar'}</label>
+          <input id="admin-free-swipes-input" type="number" value="${freeLikes}"
             class="w-full mt-1 bg-[#effaf5] border border-[#dbece4] rounded-xl px-3 py-2 text-sm font-bold outline-none" />
         </div>
         <div>
