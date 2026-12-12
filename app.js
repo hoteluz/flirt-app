@@ -149,14 +149,15 @@ function switchTab(tab) {
 }
 
 function renderActiveTab() {
+  const isRu = APP_STATE.lang === 'ru';
   if (APP_STATE.activeTab === 'discover') {
     applyDiscoverFilters();
   } else if (APP_STATE.activeTab === 'likes') {
     if (!APP_STATE.profile) {
       document.getElementById('likes-list').innerHTML = `
         <div class="bg-white rounded-2xl p-6 text-center border border-[#dbece4] space-y-3">
-          <p class="text-sm text-slate-600">Layklarni ko'rish uchun avval anketangizni to'ldiring.</p>
-          <button onclick="openEditProfileForm(false)" class="px-4 py-2.5 rounded-xl bg-teal-600 text-white text-xs font-bold">Anketa to'ldirish</button>
+          <p class="text-sm text-slate-600">${isRu ? 'Чтобы увидеть лайки, сначала заполните анкету.' : "Layklarni ko'rish uchun avval anketangizni to'ldiring."}</p>
+          <button onclick="openEditProfileForm(false)" class="px-4 py-2.5 rounded-xl bg-teal-600 text-white text-xs font-bold">${isRu ? 'Заполнить анкету' : "Anketa to'ldirish"}</button>
         </div>`;
       return;
     }
@@ -165,8 +166,8 @@ function renderActiveTab() {
     if (!APP_STATE.profile) {
       document.getElementById('chat-conversations').innerHTML = `
         <div class="bg-white rounded-2xl p-6 text-center border border-[#dbece4] space-y-3">
-          <p class="text-sm text-slate-600">Chatdan foydalanish uchun avval anketangizni to'ldiring.</p>
-          <button onclick="openEditProfileForm(false)" class="px-4 py-2.5 rounded-xl bg-teal-600 text-white text-xs font-bold">Anketa to'ldirish</button>
+          <p class="text-sm text-slate-600">${isRu ? 'Чтобы пользоваться чатом, сначала заполните анкету.' : "Chatdan foydalanish uchun avval anketangizni to'ldiring."}</p>
+          <button onclick="openEditProfileForm(false)" class="px-4 py-2.5 rounded-xl bg-teal-600 text-white text-xs font-bold">${isRu ? 'Заполнить анкету' : "Anketa to'ldirish"}</button>
         </div>`;
       return;
     }
@@ -180,6 +181,7 @@ function renderActiveTab() {
 
 // --- RO'YXATDAN O'TISH VA TAHRIRLASH ---
 function openEditProfileForm(isEdit) {
+  const isRu = APP_STATE.lang === 'ru';
   APP_STATE.isEditingProfile = isEdit;
   ['discover', 'likes', 'chat', 'profile', 'premium'].forEach(v => {
     document.getElementById(`view-${v}`).classList.add('hidden');
@@ -221,7 +223,9 @@ function openEditProfileForm(isEdit) {
 
   renderGoalPicks();
   renderPhotoPreviews();
-  document.getElementById('reg-video-status').textContent = APP_STATE.uploadedVideo ? '✅ Video yuklangan' : '';
+  document.getElementById('reg-video-status').textContent = APP_STATE.uploadedVideo
+    ? (isRu ? '✅ Видео загружено' : '✅ Video yuklangan')
+    : '';
 }
 
 function cancelEditProfile() {
@@ -269,10 +273,11 @@ async function uploadMediaFile(file, folder) {
 }
 
 async function handlePhotoUpload(input) {
+  const isRu = APP_STATE.lang === 'ru';
   const files = Array.from(input.files || []);
   for (const file of files) {
     if (APP_STATE.uploadedPhotos.length >= 6) {
-      alert('Maksimum 6 ta rasm yuklash mumkin!');
+      alert(isRu ? 'Можно загрузить максимум 6 фото!' : 'Maksimum 6 ta rasm yuklash mumkin!');
       break;
     }
     try {
@@ -280,7 +285,7 @@ async function handlePhotoUpload(input) {
       APP_STATE.uploadedPhotos.push(url);
       renderPhotoPreviews();
     } catch (e) {
-      alert('Rasm yuklashda xato: ' + e.message);
+      alert((isRu ? 'Ошибка загрузки фото: ' : 'Rasm yuklashda xato: ') + e.message);
     }
   }
   input.value = '';
@@ -302,32 +307,33 @@ function removeUploadedPhoto(idx) {
 }
 
 async function handleProfileVideoUpload(input) {
+  const isRu = APP_STATE.lang === 'ru';
   const file = input.files?.[0];
   if (!file) return;
   if (!isUserPremium(APP_STATE.profile)) {
-    alert('Video yuklash faqat Premium obunachilar uchun!');
+    alert(isRu ? 'Загрузка видео доступна только для Premium!' : 'Video yuklash faqat Premium obunachilar uchun!');
     input.value = '';
     return;
   }
   const statusEl = document.getElementById('reg-video-status');
-  statusEl.textContent = 'Tekshirilmoqda...';
+  statusEl.textContent = isRu ? 'Проверка...' : 'Tekshirilmoqda...';
 
   const videoEl = document.createElement('video');
   videoEl.preload = 'metadata';
   videoEl.onloadedmetadata = async () => {
     URL.revokeObjectURL(videoEl.src);
     if (videoEl.duration > 31) {
-      alert('Video 30 soniyadan oshmasligi kerak!');
+      alert(isRu ? 'Видео не должно превышать 30 секунд!' : 'Video 30 soniyadan oshmasligi kerak!');
       statusEl.textContent = '';
       input.value = '';
       return;
     }
     try {
-      statusEl.textContent = 'Yuklanmoqda...';
+      statusEl.textContent = isRu ? 'Загрузка...' : 'Yuklanmoqda...';
       APP_STATE.uploadedVideo = await uploadMediaFile(file, 'videos');
-      statusEl.textContent = '✅ 30s video tayyor!';
+      statusEl.textContent = isRu ? '✅ Видео 30с готово!' : '✅ 30s video tayyor!';
     } catch (e) {
-      alert('Video yuklashda xato: ' + e.message);
+      alert((isRu ? 'Ошибка загрузки видео: ' : 'Video yuklashda xato: ') + e.message);
       statusEl.textContent = '';
     }
   };
@@ -335,20 +341,21 @@ async function handleProfileVideoUpload(input) {
 }
 
 async function saveProfileForm() {
+  const isRu = APP_STATE.lang === 'ru';
   const firstName = document.getElementById('reg-first-name').value.trim();
   const age = parseInt(document.getElementById('reg-age').value, 10);
   const currentLoc = document.getElementById('reg-current-loc').value.trim();
 
   if (!firstName || !age || age < 18 || !currentLoc) {
-    alert('Ism, yosh (18+) va hozirgi yashash joyini kiriting!');
+    alert(isRu ? 'Введите имя, возраст (18+) и текущее место проживания!' : 'Ism, yosh (18+) va hozirgi yashash joyini kiriting!');
     return;
   }
   if (APP_STATE.selectedGoals.length === 0) {
-    alert('Kamida 1 ta maqsad tanlang!');
+    alert(isRu ? 'Выберите хотя бы 1 цель!' : 'Kamida 1 ta maqsad tanlang!');
     return;
   }
   if (APP_STATE.uploadedPhotos.length === 0) {
-    alert('Kamida 1 ta rasm yuklang!');
+    alert(isRu ? 'Загрузите хотя бы 1 фото!' : 'Kamida 1 ta rasm yuklang!');
     return;
   }
 
@@ -358,7 +365,7 @@ async function saveProfileForm() {
     if (APP_STATE.profile.edit_month !== nowMonth) editCount = 0;
     const maxEdits = APP_STATE.settings.premium_monthly_edits || 5;
     if (isUserPremium(APP_STATE.profile) && editCount >= maxEdits) {
-      alert(`1 oyda ${maxEdits} martagacha tahrirlash limiti tugadi!`);
+      alert(isRu ? `Лимит редактирования (${maxEdits} раз в месяц) исчерпан!` : `1 oyda ${maxEdits} martagacha tahrirlash limiti tugadi!`);
       return;
     }
     editCount += 1;
@@ -398,7 +405,7 @@ async function saveProfileForm() {
 
   const btn = document.getElementById('btn-save-profile');
   btn.disabled = true;
-  btn.textContent = 'Saqlanmoqda...';
+  btn.textContent = isRu ? 'Сохранение...' : 'Saqlanmoqda...';
 
   const { data, error } = await sb
     .from('profiles')
@@ -407,10 +414,10 @@ async function saveProfileForm() {
     .single();
 
   btn.disabled = false;
-  btn.textContent = 'Saqlash va davom etish';
+  btn.textContent = isRu ? 'Сохранить и продолжить' : 'Saqlash va davom etish';
 
   if (error) {
-    alert('Saqlashda xato: ' + error.message);
+    alert((isRu ? 'Ошибка сохранения: ' : 'Saqlashda xato: ') + error.message);
     return;
   }
 
@@ -621,8 +628,9 @@ function stepCardPhoto(dir) {
 }
 
 async function handleSwipe(action) {
+  const isRu = APP_STATE.lang === 'ru';
   if (!APP_STATE.profile) {
-    alert('Layk bosish uchun avval anketangizni to‘ldiring!');
+    alert(isRu ? 'Чтобы ставить лайки, сначала заполните анкету!' : 'Layk bosish uchun avval anketangizni to‘ldiring!');
     openEditProfileForm(false);
     return;
   }
@@ -684,8 +692,9 @@ function startChatFromMatch() {
 }
 
 async function openDirectMessageFromCard(targetId) {
+  const isRu = APP_STATE.lang === 'ru';
   if (!APP_STATE.profile) {
-    alert('Xabar yozish uchun avval anketangizni to‘ldiring!');
+    alert(isRu ? 'Чтобы написать сообщение, сначала заполните анкету!' : 'Xabar yozish uchun avval anketangizni to‘ldiring!');
     openEditProfileForm(false);
     return;
   }
@@ -708,26 +717,56 @@ async function openDirectMessageFromCard(targetId) {
 function openLightbox(photos, idx) {
   APP_STATE.lightboxPhotos = photos;
   APP_STATE.lightboxIndex = idx || 0;
+
+  const modal = document.getElementById('modal-lightbox');
+  modal.className = 'fixed inset-0 z-50 bg-black flex items-center justify-center';
+  modal.querySelectorAll('button[onclick*="lightboxStep"]').forEach(btn => btn.classList.add('hidden'));
+
+  const img = document.getElementById('lightbox-img');
+  if (img) {
+    img.className = 'w-screen h-screen object-contain select-none';
+    if (img.parentElement && img.parentElement !== modal) {
+      img.parentElement.className = 'w-full h-full flex items-center justify-center p-0 m-0';
+    }
+  }
+
+  if (!modal.dataset.swipeBound) {
+    let startX = 0;
+    modal.addEventListener('touchstart', e => {
+      startX = e.touches[0].clientX;
+    }, { passive: true });
+    modal.addEventListener('touchend', e => {
+      const diff = e.changedTouches[0].clientX - startX;
+      if (diff > 50) lightboxStep(-1);
+      else if (diff < -50) lightboxStep(1);
+    }, { passive: true });
+    modal.dataset.swipeBound = '1';
+  }
+
   updateLightbox();
-  document.getElementById('modal-lightbox').classList.remove('hidden');
+  modal.classList.remove('hidden');
 }
+
 function lightboxStep(dir) {
   const len = APP_STATE.lightboxPhotos.length;
   if (!len) return;
   APP_STATE.lightboxIndex = (APP_STATE.lightboxIndex + dir + len) % len;
   updateLightbox();
 }
+
 function updateLightbox() {
   const len = APP_STATE.lightboxPhotos.length;
   document.getElementById('lightbox-counter').textContent = `${APP_STATE.lightboxIndex + 1} / ${len}`;
   document.getElementById('lightbox-img').src = APP_STATE.lightboxPhotos[APP_STATE.lightboxIndex];
 }
+
 function closeLightbox() {
   document.getElementById('modal-lightbox').classList.add('hidden');
 }
 
 function openVideoModal(url) {
-  openGenericModal('🎥 Profil videosi', `<video src="${url}" controls autoplay class="w-full rounded-2xl max-h-[65vh]"></video>`);
+  const title = APP_STATE.lang === 'ru' ? '🎥 Видео профиля' : '🎥 Profil videosi';
+  openGenericModal(title, `<video src="${url}" controls autoplay class="w-full rounded-2xl max-h-[65vh]"></video>`);
 }
 
 function openGenericModal(title, html) {
@@ -735,27 +774,30 @@ function openGenericModal(title, html) {
   document.getElementById('modal-generic-body').innerHTML = html;
   document.getElementById('modal-generic').classList.remove('hidden');
 }
+
 function closeGenericModal() {
   document.getElementById('modal-generic').classList.add('hidden');
 }
 
 function openReportBlockModal(userId, name) {
-  if (!APP_STATE.profile) return alert('Avval anketangizni to‘ldiring!');
+  const isRu = APP_STATE.lang === 'ru';
+  if (!APP_STATE.profile) return alert(isRu ? 'Сначала заполните анкету!' : 'Avval anketangizni to‘ldiring!');
   openGenericModal(`🚩 ${name}`, `
     <div class="space-y-3">
-      <textarea id="report-reason" rows="3" placeholder="Shikoyat sababini yozing..." class="w-full bg-[#effaf5] border border-[#dbece4] rounded-2xl p-3 text-sm outline-none"></textarea>
-      <button onclick="submitReport('${userId}')" class="w-full py-3 rounded-2xl bg-amber-500 text-white font-bold text-sm">Shikoyat yuborish</button>
-      <button onclick="blockUser('${userId}')" class="w-full py-3 rounded-2xl bg-rose-500 text-white font-bold text-sm">Foydalanuvchini bloklash</button>
+      <textarea id="report-reason" rows="3" placeholder="${isRu ? 'Напишите причину жалобы...' : 'Shikoyat sababini yozing...'}" class="w-full bg-[#effaf5] border border-[#dbece4] rounded-2xl p-3 text-sm outline-none"></textarea>
+      <button onclick="submitReport('${userId}')" class="w-full py-3 rounded-2xl bg-amber-500 text-white font-bold text-sm">${isRu ? 'Отправить жалобу' : 'Shikoyat yuborish'}</button>
+      <button onclick="blockUser('${userId}')" class="w-full py-3 rounded-2xl bg-rose-500 text-white font-bold text-sm">${isRu ? 'Заблокировать пользователя' : 'Foydalanuvchini bloklash'}</button>
     </div>
   `);
 }
 
 async function submitReport(userId) {
+  const isRu = APP_STATE.lang === 'ru';
   const reason = document.getElementById('report-reason').value.trim();
-  if (!reason) return alert('Sababini yozing!');
+  if (!reason) return alert(isRu ? 'Напишите причину!' : 'Sababini yozing!');
   await sb.from('reports').insert({ reporter_id: APP_STATE.profile.id, reported_id: userId, reason });
   closeGenericModal();
-  alert('Shikoyatingiz adminga yuborildi.');
+  alert(isRu ? 'Ваша жалоба отправлена администратору.' : 'Shikoyatingiz adminga yuborildi.');
 }
 
 async function blockUser(userId) {
