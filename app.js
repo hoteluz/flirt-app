@@ -715,20 +715,20 @@ async function openDirectMessageFromCard(targetId) {
 
 // --- LIGHTBOX VA MODALLAR ---
 function openLightbox(photos, idx) {
+  const isRu = APP_STATE.lang === 'ru';
   APP_STATE.lightboxPhotos = photos;
   APP_STATE.lightboxIndex = idx || 0;
 
   const modal = document.getElementById('modal-lightbox');
-  modal.className = 'fixed inset-0 z-50 bg-black flex items-center justify-center';
-  modal.querySelectorAll('button[onclick*="lightboxStep"]').forEach(btn => btn.classList.add('hidden'));
-
-  const img = document.getElementById('lightbox-img');
-  if (img) {
-    img.className = 'w-screen h-screen object-contain select-none';
-    if (img.parentElement && img.parentElement !== modal) {
-      img.parentElement.className = 'w-full h-full flex items-center justify-center p-0 m-0';
-    }
-  }
+  modal.className = 'fixed inset-0 z-50 bg-black';
+  modal.innerHTML = `
+    <div class="relative w-full h-full flex items-center justify-center bg-black">
+      <div id="lightbox-counter" class="absolute top-4 left-4 z-10 px-3 py-1 rounded-full bg-black/60 text-white text-xs font-bold"></div>
+      <button onclick="closeLightbox()" class="absolute top-4 right-4 z-10 w-10 h-10 rounded-full bg-black/60 text-white text-lg font-bold flex items-center justify-center">✕</button>
+      <img id="lightbox-img" src="" class="w-full h-full object-contain select-none" oncontextmenu="return false" />
+      <div class="absolute bottom-4 inset-x-0 text-center text-white/70 text-xs pointer-events-none">${isRu ? 'Свайпайте влево или вправо · ✕ чтобы закрыть' : "Chapga yoki o'ngga suring · Yopish uchun ✕ bosing"}</div>
+    </div>
+  `;
 
   if (!modal.dataset.swipeBound) {
     let startX = 0;
