@@ -63,6 +63,7 @@ async function setLanguage(lang, fromStart) {
     enterApp();
   } else {
     initDiscoverFilters();
+    updateBackBar(APP_STATE.activeTab);
     renderActiveTab();
   }
 }
@@ -95,10 +96,34 @@ async function enterApp() {
     await refreshDailyCounts();
     if (typeof subscribeRealtime === 'function') subscribeRealtime();
     if (typeof refreshNotificationBadges === 'function') refreshNotificationBadges();
-    switchTab('discover');
-  } else {
-    switchTab('discover');
   }
+  switchTab('discover');
+}
+
+function updateBackBar(tab) {
+  let backBar = document.getElementById('universal-back-bar');
+  if (!backBar) {
+    backBar = document.createElement('div');
+    backBar.id = 'universal-back-bar';
+    const mainEl = document.querySelector('main');
+    mainEl.insertBefore(backBar, mainEl.firstChild);
+  }
+  if (!tab || tab === 'discover') {
+    backBar.className = 'hidden';
+    return;
+  }
+  const titles = {
+    likes: t('nav_likes'),
+    chat: t('nav_chat'),
+    profile: t('nav_profile'),
+    premium: t('nav_premium'),
+  };
+  const backLabel = APP_STATE.lang === 'ru' ? '← Назад' : '← Ortga';
+  backBar.className = 'flex items-center justify-between bg-white rounded-2xl px-3.5 py-2.5 border border-[#dbece4] shadow-xs';
+  backBar.innerHTML = `
+    <span class="font-bold text-sm text-slate-800">${titles[tab] || ''}</span>
+    <button onclick="switchTab('discover')" class="px-3 py-1.5 rounded-xl bg-[#effaf5] border border-[#dbece4] text-xs font-bold text-teal-800 active:scale-95 transition">${backLabel}</button>
+  `;
 }
 
 function switchTab(tab) {
@@ -112,6 +137,8 @@ function switchTab(tab) {
   } else {
     document.getElementById(`view-${tab}`).classList.remove('hidden');
   }
+
+  updateBackBar(tab);
 
   document.querySelectorAll('.nav-btn').forEach(btn => {
     const isAct = btn.dataset.tab === tab;
