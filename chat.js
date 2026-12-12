@@ -165,6 +165,8 @@ async function openChatWithUser(user) {
 
 function closeChatRoom() {
   APP_STATE.activeChatPartner = null;
+  const picker = document.getElementById('chat-emoji-picker');
+  if (picker) picker.classList.add('hidden');
   renderChatTab();
 }
 
@@ -201,7 +203,13 @@ async function loadChatMessages() {
     if (m.media_type === 'image') {
       content = `<img src="${m.media_url}" onclick="openLightbox(['${m.media_url}'], 0)" class="max-w-[210px] rounded-xl cursor-pointer" />`;
     } else if (m.media_type === 'video') {
-      content = `<video src="${m.media_url}" controls playsinline class="max-w-[220px] rounded-xl"></video>`;
+      content = `
+        <div class="space-y-1.5">
+          <video src="${m.media_url}" controls playsinline onloadedmetadata="this.muted=false;this.volume=1;" class="max-w-[240px] rounded-xl bg-black"></video>
+          <button type="button" onclick="openVideoFullscreen('${m.media_url}')" class="w-full py-1.5 rounded-lg ${mine ? 'bg-white/20 text-white' : 'bg-[#effaf5] text-teal-800 border border-[#dbece4]'} text-xs font-bold">
+            ⛶ ${isRu ? 'На весь экран' : 'Katta ekran'}
+          </button>
+        </div>`;
     } else if (m.media_type === 'voice') {
       content = `<audio src="${m.media_url}" controls class="w-52 h-9"></audio>`;
     } else {
@@ -230,6 +238,8 @@ async function sendTextMessage() {
   const text = input.value.trim();
   if (!text || !APP_STATE.activeChatPartner) return;
   input.value = '';
+  const picker = document.getElementById('chat-emoji-picker');
+  if (picker) picker.classList.add('hidden');
 
   await sb.from('messages').insert({
     sender_id: APP_STATE.profile.id,
@@ -245,10 +255,24 @@ function toggleChatMediaMenu() {
 }
 
 function insertQuickEmoji() {
-  const emojis = ['😊', '❤️', '😍', '😂', '🔥', '🌹', '👍'];
-  const pick = emojis[Math.floor(Math.random() * emojis.length)];
+  let picker = document.getElementById('chat-emoji-picker');
+  if (!picker) {
+    const emojis = ['😊', '😍', '🥰', '😘', '❤️', '💕', '🔥', '😂', '🤣', '🥺', '😉', '🤗', '😋', '🥳', '🌹', '💐', '👍', '👏', '🙌', '💯', '✨', '🥂', '💎', '🎉'];
+    picker = document.createElement('div');
+    picker.id = 'chat-emoji-picker';
+    picker.className = 'hidden bg-white border border-[#dbece4] rounded-2xl p-2.5 grid grid-cols-8 gap-1.5 shadow-sm mb-2';
+    picker.innerHTML = emojis.map(e => `
+      <button type="button" onclick="pickEmoji('${e}')" class="text-xl py-1 rounded-xl hover:bg-[#effaf5] active:scale-90 transition">${e}</button>
+    `).join('');
+    const mediaMenu = document.getElementById('chat-media-menu');
+    mediaMenu.parentNode.insertBefore(picker, mediaMenu);
+  }
+  picker.classList.toggle('hidden');
+}
+
+function pickEmoji(emoji) {
   const inp = document.getElementById('chat-input');
-  inp.value += pick;
+  inp.value += emoji;
   inp.focus();
 }
 
