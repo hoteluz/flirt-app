@@ -59,25 +59,38 @@ function setFullscreenChatLayout(isRoomOpen) {
   }
 }
 
+async function getMatchedUserIds(myId) {
+  const { data: matches } = await sb
+    .from('matches')
+    .select('user1_id, user2_id')
+    .or(`user1_id.eq.${myId},user2_id.eq.${myId}`);
+  const set = new Set();
+  (matches || []).forEach(m => set.add(m.user1_id === myId ? m.user2_id : m.user1_id));
+  return set;
+}
+
 // --- 1. LAYK BO'LIMI (TZ 10-band) ---
 async function renderLikesTab() {
   const isRu = APP_STATE.lang === 'ru';
+  const myId = APP_STATE.profile.id;
   const listEl = document.getElementById('likes-list');
   const countEl = document.getElementById('likes-count-pill');
   listEl.innerHTML = `<div class="bg-white rounded-2xl p-6 text-center text-slate-400 border border-[#dbece4]">${t('loading')}</div>`;
 
-  const { data: incoming } = await sb
-    .from('swipes')
-    .select('swiper_id, action, created_at')
-    .eq('target_id', APP_STATE.profile.id)
-    .in('action', ['like', 'superlike'])
-    .order('created_at', { ascending: false });
+  const [{ data: incoming }, matchedIds] = await Promise.all([
+    sb.from('swipes')
+      .select('swiper_id, action, created_at')
+      .eq('target_id', myId)
+      .in('action', ['like', 'superlike'])
+      .order('created_at', { ascending: false }),
+    getMatchedUserIds(myId),
+  ]);
 
-  const items = incoming || [];
+  const items = (incoming || []).filter(x => !matchedIds.has(x.swiper_id));
   countEl.textContent = items.length;
 
   if (!items.length) {
-    listEl.innerHTML = `<div class="bg-white rounded-2xl p-6 text-center text-slate-500 border border-[#dbece4] text-sm">${isRu ? 'Пока никто не поставил вам лайк.' : 'Hozircha sizga hech kim layk bosmadi.'}</div>`;
+    listEl.innerHTML = `<div class="bg-white rounded-2xl p-6 text-center text-slate-500 border border-[#dbece4] text-sm">${isRu ? 'Пока новых лайков нет.' : "Hozircha yangi layklar yo'q."}</div>`;
     return;
   }
 
@@ -122,6 +135,7 @@ async function acceptLikeAndChat(userId) {
     user2_id: myId < userId ? userId : myId,
   }, { onConflict: 'user1_id,user2_id' });
 
+  refreshNotificationBadges();
   openChatWithId(userId);
 }
 
@@ -186,7 +200,7 @@ async function renderChatTab() {
           </div>
           <div class="flex items-center justify-between mt-0.5">
             <span class="text-xs text-slate-500 truncate">${preview}</span>
-            ${unread > 0 ? `<span class="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-bold flex items-center justify-center">${unread}</span>` : ''}
+            ${unread > 0 ? `<span class="min-w-[22px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-bold flex items-center justify-center">${unread}</span>` : ''}
           </div>
         </div>
       </div>
@@ -571,14 +585,19 @@ async function refreshNotificationBadges() {
   const myId = APP_STATE.profile.id;
   const lastSeenNotif = localStorage.getItem('flirt_notif_seen_at') || new Date(0).toISOString();
 
-  const [{ count: unreadMsgs }, { count: newLikes }, { count: newViews }] = await Promise.all([
-    sb.from('messages').select('id', { count: 'exact', head: true }).eq('receiver_id', myId).eq('is_read', false),
-    sb.from('swipes').select('id', { count: 'exact', head: true }).eq('target_id', myId).in('action', ['like', 'superlike']).gt('created_at', lastSeenNotif),
+  const [{ data: unreadMsgs }, { data: newLikesData }, { count: newViews }, matchedIds, { data: admins }] = await Promise.all([
+    sb.from('messages').select('sender_id').eq('receiver_id', myId).eq('is_read', false),
+    sb.from('swipes').select('swiper_id').eq('target_id', myId).in('action', ['like', 'superlike']).gt('created_at', lastSeenNotif),
     sb.from('profile_views').select('id', { count: 'exact', head: true }).eq('viewed_id', myId).gt('viewed_at', lastSeenNotif),
+    getMatchedUserIds(myId),
+    sb.from('profiles').select('id').eq('is_admin', true),
   ]);
 
-  const chatTotal = unreadMsgs || 0;
-  const notifTotal = chatTotal + (newLikes || 0) + (newViews || 0);
+  const adminIds = new Set((admins || []).map(a => a.id));
+  const chatTotal = (unreadMsgs || []).length;
+  const unreadAdminCount = (unreadMsgs || []).filter(m => adminIds.has(m.sender_id)).length;
+  const newLikesCount = (newLikesData || []).filter(l => !matchedIds.has(l.swiper_id)).length;
+  const notifTotal = newLikesCount + (newViews || 0) + unreadAdminCount;
 
   const chatBadge = document.getElementById('nav-chat-badge');
   const notifBadge = document.getElementById('notif-badge');
@@ -596,17 +615,23 @@ async function openNotifications() {
 
   localStorage.setItem('flirt_notif_seen_at', new Date().toISOString());
 
-  const [{ data: unread }, { data: likes }, { data: views }] = await Promise.all([
-    sb.from('messages').select('sender_id, text, created_at').eq('receiver_id', myId).eq('is_read', false).order('created_at', { ascending: false }).limit(10),
+  const [{ data: admins }, { data: unread }, { data: likes }, { data: views }, matchedIds] = await Promise.all([
+    sb.from('profiles').select('id').eq('is_admin', true),
+    sb.from('messages').select('sender_id, text, created_at').eq('receiver_id', myId).eq('is_read', false).order('created_at', { ascending: false }).limit(15),
     sb.from('swipes').select('swiper_id, action, created_at').eq('target_id', myId).in('action', ['like', 'superlike']).order('created_at', { ascending: false }).limit(10),
     sb.from('profile_views').select('viewer_id, viewed_at').eq('viewed_id', myId).order('viewed_at', { ascending: false }).limit(10),
+    getMatchedUserIds(myId),
   ]);
 
   refreshNotificationBadges();
 
+  const adminIds = new Set((admins || []).map(a => a.id));
+  const adminUnread = (unread || []).filter(m => adminIds.has(m.sender_id));
+  const pendingLikes = (likes || []).filter(l => !matchedIds.has(l.swiper_id));
+
   const ids = Array.from(new Set([
-    ...(unread || []).map(x => x.sender_id),
-    ...(likes || []).map(x => x.swiper_id),
+    ...adminUnread.map(x => x.sender_id),
+    ...pendingLikes.map(x => x.swiper_id),
     ...(views || []).map(x => x.viewer_id),
   ]));
 
@@ -620,21 +645,21 @@ async function openNotifications() {
   const prem = isUserPremium(APP_STATE.profile);
 
   let html = '';
-  (unread || []).forEach(m => {
+  adminUnread.forEach(m => {
     const u = map.get(m.sender_id);
     if (!u) return;
     html += `
-      <div class="p-3 rounded-2xl bg-[#effaf5] border border-[#dbece4] flex items-center justify-between gap-2">
+      <div class="p-3 rounded-2xl bg-teal-50 border border-teal-200 flex items-center justify-between gap-2">
         <div class="flex items-center gap-2.5 min-w-0">
           <img src="${u.photos?.[0] || ''}" class="w-10 h-10 rounded-full object-cover" />
-          <div class="min-w-0"><div class="font-bold text-xs truncate">💬 ${u.first_name}</div><div class="text-[11px] text-slate-600 truncate">${escapeHtml(m.text || (isRu ? 'Медиасообщение' : 'Media xabar'))}</div></div>
+          <div class="min-w-0"><div class="font-bold text-xs truncate">🛡️ Admin (${u.first_name})</div><div class="text-[11px] text-slate-700 truncate">${escapeHtml(m.text || (isRu ? 'Сообщение' : 'Xabar'))}</div></div>
         </div>
         <button onclick='closeGenericModal(); openChatWithId("${u.id}")' class="px-3 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-bold shrink-0">${isRu ? 'Открыть' : 'Ochish'}</button>
       </div>
     `;
   });
 
-  (likes || []).forEach(l => {
+  pendingLikes.forEach(l => {
     const u = map.get(l.swiper_id);
     if (!u) return;
     html += `
