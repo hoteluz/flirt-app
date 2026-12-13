@@ -225,19 +225,15 @@ function setFullscreenChatLayout(isRoomOpen) {
     if (navEl) navEl.classList.add('hidden');
     if (backBar) backBar.classList.add('hidden');
     if (roomEl) {
-      roomEl.className = 'fixed top-0 left-0 right-0 z-50 flex flex-col bg-[#effaf5] max-w-md mx-auto p-0 gap-0';
+      roomEl.className = 'fixed top-0 left-0 right-0 z-50 flex flex-col bg-[#effaf5] max-w-md mx-auto px-2.5 pb-2.5 pt-0 gap-2';
       const topPartnerBar = roomEl.firstElementChild;
       if (topPartnerBar && topPartnerBar !== msgBox) {
-        topPartnerBar.classList.add('!rounded-none', '!rounded-b-2xl', '!border-t-0', '!border-x-0', '!m-0', '!px-3', '!py-2', 'shrink-0', 'shadow-xs');
-      }
-      const bottomBar = roomEl.lastElementChild;
-      if (bottomBar && bottomBar !== msgBox && bottomBar !== topPartnerBar) {
-        bottomBar.classList.add('!px-2.5', '!pb-2', '!pt-1.5', 'shrink-0');
+        topPartnerBar.classList.add('-mx-2.5', '!rounded-none', '!rounded-b-2xl', '!border-t-0', '!border-x-0', '!px-3', '!py-2', 'shrink-0', 'shadow-xs');
       }
       syncChatViewportHeight();
     }
     if (msgBox) {
-      msgBox.className = 'flex-1 min-h-0 overflow-y-auto px-3 py-2';
+      msgBox.className = 'flex-1 min-h-0 overflow-y-auto px-1 py-2';
       msgBox.style.height = 'auto';
       msgBox.style.maxHeight = 'none';
       msgBox.style.overflowAnchor = 'none';
