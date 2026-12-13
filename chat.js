@@ -204,8 +204,6 @@ function syncChatViewportHeight() {
   const roomEl = document.getElementById('chat-room-view');
   if (!roomEl || roomEl.classList.contains('hidden')) return;
   const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-  const topOffset = window.visualViewport ? window.visualViewport.offsetTop : 0;
-  roomEl.style.top = `${topOffset}px`;
   roomEl.style.height = `${h}px`;
   window.scrollTo(0, 0);
   scrollChatToBottom();
@@ -219,13 +217,12 @@ function setFullscreenChatLayout(isRoomOpen) {
   const backBar = document.getElementById('universal-back-bar');
 
   if (isRoomOpen) {
-    try { window.Telegram?.WebApp?.expand?.(); } catch (e) {}
     document.body.style.overflow = 'hidden';
     if (headerEl) headerEl.classList.add('hidden');
     if (navEl) navEl.classList.add('hidden');
     if (backBar) backBar.classList.add('hidden');
     if (roomEl) {
-      roomEl.className = 'fixed top-0 left-0 right-0 z-50 flex flex-col bg-[#effaf5] max-w-md mx-auto px-2.5 pb-2.5 pt-0 gap-2';
+      roomEl.className = 'fixed top-0 left-0 right-0 z-40 flex flex-col bg-[#effaf5] max-w-md mx-auto px-2.5 pb-2.5 pt-0 gap-2';
       const topPartnerBar = roomEl.firstElementChild;
       if (topPartnerBar && topPartnerBar !== msgBox) {
         topPartnerBar.classList.add('-mx-2.5', '!rounded-none', '!rounded-b-2xl', '!border-t-0', '!border-x-0', '!px-3', '!py-2', 'shrink-0', 'shadow-xs');
@@ -241,7 +238,6 @@ function setFullscreenChatLayout(isRoomOpen) {
     }
     if (window.visualViewport && !window._flirtVpBound) {
       window.visualViewport.addEventListener('resize', syncChatViewportHeight);
-      window.visualViewport.addEventListener('scroll', syncChatViewportHeight);
       window._flirtVpBound = true;
     }
   } else {
@@ -251,7 +247,6 @@ function setFullscreenChatLayout(isRoomOpen) {
     if (roomEl) {
       roomEl.className = 'hidden space-y-3';
       roomEl.style.height = '';
-      roomEl.style.top = '';
     }
     if (chatResizeObserver) {
       chatResizeObserver.disconnect();
@@ -297,7 +292,7 @@ function renderChatOnlineStrip(partners) {
   strip.innerHTML = onlineUsers.map(p => {
     const photo = p.photos?.[0] || 'https://placehold.co/100';
     return `
-      <button type="button" onclick='openChatWithId("${p.id}")' class="flex flex-col items-center shrink-0 group active:scale-95 transition">
+      <button type="button" onclick='openChatWithId("${p.id}")' class="flex flex-col items-center shrink-0 active:scale-95 transition">
         <div class="relative">
           <img src="${photo}" class="w-10 h-10 rounded-full object-cover border-2 border-emerald-500 shadow-xs" />
           <span class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white"></span>
