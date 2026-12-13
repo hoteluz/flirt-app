@@ -16,6 +16,7 @@ let badgeSyncTimer = null;
 let lastChatBadgeCount = -1;
 let lastNotifBadgeCount = -1;
 let lastOnlineStripSync = 0;
+const EDITED_MSG_MARK = '\u200B';
 
 function unlockNotifAudio() {
   try {
@@ -198,6 +199,84 @@ function observeChatInnerResize() {
     }
   });
   chatResizeObserver.observe(inner);
+}
+
+function bindChatLongPress() {
+  const box = document.getElementById('chat-messages');
+  if (!box || box.dataset.lpBound) return;
+  box.dataset.lpBound = '1';
+
+  let lpTimer = null;
+  let startX = 0;
+  let startY = 0;
+
+  const cancelLp = () => {
+    if (lpTimer) {
+      clearTimeout(lpTimer);
+      lpTimer = null;
+    }
+  };
+
+  const startLp = (e, clientX, clientY) => {
+    cancelLp();
+    const bubble = e.target.closest('[data-msg-id]');
+    if (!bubble) return;
+    const msgId = bubble.dataset.msgId;
+    const mine = bubble.dataset.mine === '1';
+    startX = clientX;
+    startY = clientY;
+
+    lpTimer = setTimeout(() => {
+      lpTimer = null;
+      window._flirtLongPressFired = Date.now();
+      try {
+        window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('medium');
+        if (navigator.vibrate) navigator.vibrate(40);
+      } catch (err) {}
+      openMessageActions(msgId, mine);
+    }, 1000);
+  };
+
+  box.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) { cancelLp(); return; }
+    startLp(e, e.touches[0].clientX, e.touches[0].clientY);
+  }, { passive: true });
+
+  box.addEventListener('touchmove', (e) => {
+    if (!lpTimer || !e.touches.length) return;
+    if (Math.abs(e.touches[0].clientX - startX) > 10 || Math.abs(e.touches[0].clientY - startY) > 10) {
+      cancelLp();
+    }
+  }, { passive: true });
+
+  box.addEventListener('touchend', cancelLp, { passive: true });
+  box.addEventListener('touchcancel', cancelLp, { passive: true });
+
+  box.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    startLp(e, e.clientX, e.clientY);
+  });
+  box.addEventListener('mousemove', (e) => {
+    if (!lpTimer) return;
+    if (Math.abs(e.clientX - startX) > 10 || Math.abs(e.clientY - startY) > 10) {
+      cancelLp();
+    }
+  });
+  box.addEventListener('mouseup', cancelLp);
+  box.addEventListener('mouseleave', cancelLp);
+
+  box.addEventListener('click', (e) => {
+    if (Date.now() - (window._flirtLongPressFired || 0) < 450) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+
+  box.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('[data-msg-id]')) {
+      e.preventDefault();
+    }
+  });
 }
 
 function syncChatViewportHeight() {
@@ -446,10 +525,11 @@ async function renderChatTab() {
     const unread = pMsgs.filter(m => m.sender_id === p.id && !m.is_read).length;
     totalUnread += unread;
     const online = isPartnerOnline(p.last_seen_at);
+    const cleanPreviewText = (lastMsg?.text || '').replace(/\u200B+$/g, '');
     const preview = !lastMsg ? (isRu ? 'Начните общение' : 'Suhbatni boshlang') :
       lastMsg.media_type === 'image' ? (isRu ? '🖼️ Фото' : '🖼️ Rasm') :
       lastMsg.media_type === 'video' ? (isRu ? '🎥 Видео' : '🎥 Video') :
-      lastMsg.media_type === 'voice' ? (isRu ? '🎙️ Голосовое' : '🎙️ Ovozli xabar') : (lastMsg.text || '');
+      lastMsg.media_type === 'voice' ? (isRu ? '🎙️ Голосовое' : '🎙️ Ovozli xabar') : cleanPreviewText;
 
     return `
       <div onclick='openChatWithId("${p.id}")' class="bg-white rounded-2xl p-3 border border-[#dbece4] flex items-center gap-3 cursor-pointer active:scale-[0.99] transition">
@@ -463,7 +543,7 @@ async function renderChatTab() {
             <span class="text-[11px] text-slate-400">${lastMsg ? formatTimeAgo(lastMsg.created_at) : ''}</span>
           </div>
           <div class="flex items-center justify-between mt-0.5">
-            <span class="text-xs text-slate-500 truncate">${preview}</span>
+            <span class="text-xs text-slate-500 truncate">${escapeHtml(preview)}</span>
             ${unread > 0 ? `<span class="min-w-[22px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-bold flex items-center justify-center">${unread}</span>` : ''}
           </div>
         </div>
@@ -556,6 +636,7 @@ async function openChatWithUser(user) {
   else renderChatTab();
 
   bindChatTypingInput();
+  bindChatLongPress();
   updateVideoMenuLabel();
   document.getElementById('chat-partner-avatar').src = user.photos?.[0] || '';
   document.getElementById('chat-partner-name').textContent = `${user.first_name}, ${user.age}`;
@@ -594,12 +675,17 @@ function buildChatBubbleHtml(m) {
   const isRu = APP_STATE.lang === 'ru';
   const myId = APP_STATE.profile.id;
   const mine = m.sender_id === myId;
+  const rawText = String(m.text || '');
+  const isEdited = Boolean(m.is_edited) || rawText.endsWith(EDITED_MSG_MARK) ||
+    (m.updated_at && m.created_at && (new Date(m.updated_at).getTime() - new Date(m.created_at).getTime() > 2000));
+  const cleanText = rawText.replace(/\u200B+$/g, '');
+
   let content = '';
   if (m.media_type === 'image') {
-    content = `<img src="${m.media_url}" onload="onChatMediaLoad()" onclick="event.stopPropagation(); openLightbox(['${m.media_url}'], 0)" class="w-[210px] h-[240px] object-cover rounded-xl cursor-pointer bg-black/10" />`;
+    content = `<img src="${m.media_url}" onload="onChatMediaLoad()" onclick="openLightbox(['${m.media_url}'], 0)" class="w-[210px] h-[240px] object-cover rounded-xl cursor-pointer bg-black/10" />`;
   } else if (m.media_type === 'video') {
     content = `
-      <div class="space-y-1.5" onclick="event.stopPropagation()">
+      <div class="space-y-1.5">
         <video src="${m.media_url}" controls playsinline preload="metadata"
           onclick="forceVideoUnmute(this)"
           onloadedmetadata="forceVideoUnmute(this);onChatMediaLoad()"
@@ -613,7 +699,7 @@ function buildChatBubbleHtml(m) {
       </div>`;
   } else if (m.media_type === 'voice') {
     content = `
-      <div class="space-y-1" onclick="event.stopPropagation()">
+      <div class="space-y-1">
         <audio src="${m.media_url}" controls preload="metadata"
           onplay="this.muted=false;this.volume=1;"
           onloadedmetadata="const d=this.parentElement.querySelector('.voice-dur');if(d)d.textContent=formatVoiceDur(this.duration);"
@@ -624,10 +710,11 @@ function buildChatBubbleHtml(m) {
         </div>
       </div>`;
   } else {
-    content = `<p class="text-sm break-words">${escapeHtml(m.text || '')}</p>`;
+    content = `<p class="text-sm break-words">${escapeHtml(cleanText)}</p>`;
   }
 
   const time = new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const editedLabel = isEdited ? `<span class="italic opacity-80">${isRu ? 'редактирован' : 'tahrirlandi'}</span>` : '';
   const ticks = mine
     ? (m.is_read
       ? `<span class="text-sky-500 font-extrabold text-xs">✓✓</span>`
@@ -636,12 +723,13 @@ function buildChatBubbleHtml(m) {
 
   return `
     <div id="msg-wrap-${m.id}" class="flex flex-col ${mine ? 'items-end' : 'items-start'}">
-      <div onclick="openMessageActions('${m.id}', ${mine})"
+      <div data-msg-id="${m.id}" data-mine="${mine ? '1' : '0'}"
+        style="-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;"
         class="max-w-[80%] rounded-2xl px-3.5 py-2 cursor-pointer active:scale-[0.98] transition ${mine ? 'bg-teal-600 text-white' : 'bg-white border border-[#dbece4] text-slate-900'} shadow-xs">
         ${content}
       </div>
       <div class="flex items-center gap-1.5 mt-0.5 px-1 text-[10px] text-slate-400">
-        <span>${time}</span>${ticks}
+        <span>${time}</span>${editedLabel}${ticks}
       </div>
     </div>
   `;
@@ -651,6 +739,7 @@ function renderMessagesFromList(msgs) {
   const isRu = APP_STATE.lang === 'ru';
   const box = document.getElementById('chat-messages');
   if (!box) return;
+  bindChatLongPress();
   chatMsgCache = {};
   msgs.forEach(m => { chatMsgCache[m.id] = m; });
 
@@ -761,9 +850,10 @@ function openEditMessageForm(msgId) {
   const isRu = APP_STATE.lang === 'ru';
   const msg = chatMsgCache[msgId];
   if (!msg) return;
+  const cleanText = String(msg.text || '').replace(/\u200B+$/g, '');
   showChatActionModal(isRu ? '✏️ Редактировать сообщение' : '✏️ Xabarni tahrirlash', `
     <div style="display:flex;flex-direction:column;gap:12px;">
-      <textarea id="edit-msg-input" rows="3" style="width:100%;background:#effaf5;border:1px solid #dbece4;border-radius:16px;padding:12px;font-size:14px;outline:none;box-sizing:border-box;">${escapeHtml(msg.text || '')}</textarea>
+      <textarea id="edit-msg-input" rows="3" style="width:100%;background:#effaf5;border:1px solid #dbece4;border-radius:16px;padding:12px;font-size:14px;outline:none;box-sizing:border-box;">${escapeHtml(cleanText)}</textarea>
       <button type="button" onclick="saveEditedMessage('${msgId}')" style="width:100%;padding:13px;border-radius:16px;background:#0d9488;color:#ffffff;font-weight:700;font-size:14px;border:none;cursor:pointer;">
         ${isRu ? 'Сохранить' : 'Saqlash'}
       </button>
@@ -772,16 +862,16 @@ function openEditMessageForm(msgId) {
 }
 
 async function saveEditedMessage(msgId) {
-  const newText = document.getElementById('edit-msg-input').value.trim();
+  const newText = document.getElementById('edit-msg-input').value.trim().replace(/\u200B+$/g, '');
   if (!newText) return;
-  await sb.from('messages').update({ text: newText }).eq('id', msgId);
+  await sb.from('messages').update({ text: newText + EDITED_MSG_MARK }).eq('id', msgId);
   closeChatActionModal();
   loadChatMessages();
 }
 
 async function sendTextMessage() {
   const input = document.getElementById('chat-input');
-  const text = input.value.trim();
+  const text = input.value.trim().replace(/\u200B+$/g, '');
   if (!text || !APP_STATE.activeChatPartner) return;
   input.value = '';
   const picker = document.getElementById('chat-emoji-picker');
