@@ -15,6 +15,7 @@ let presenceTimer = null;
 let badgeSyncTimer = null;
 let lastChatBadgeCount = -1;
 let lastNotifBadgeCount = -1;
+let lastOnlineStripSync = 0;
 
 function unlockNotifAudio() {
   try {
@@ -82,11 +83,15 @@ function formatVoiceDur(sec) {
   return `${m}:${r < 10 ? '0' : ''}${r}`;
 }
 
+function isPartnerOnline(lastSeenAt) {
+  if (!lastSeenAt) return false;
+  return (Date.now() - new Date(lastSeenAt).getTime()) < 120000;
+}
+
 function formatPartnerOnlineStatus(lastSeenAt) {
   const isRu = APP_STATE.lang === 'ru';
   if (!lastSeenAt) return isRu ? 'Был(а) недавно' : 'Yaqinda faol edi';
-  const diffMs = Date.now() - new Date(lastSeenAt).getTime();
-  if (diffMs < 120000) return isRu ? '● В сети' : '● Onlayn';
+  if (isPartnerOnline(lastSeenAt)) return isRu ? '● В сети' : '● Onlayn';
   return formatTimeAgo(lastSeenAt);
 }
 
@@ -199,6 +204,8 @@ function syncChatViewportHeight() {
   const roomEl = document.getElementById('chat-room-view');
   if (!roomEl || roomEl.classList.contains('hidden')) return;
   const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  const topOffset = window.visualViewport ? window.visualViewport.offsetTop : 0;
+  roomEl.style.top = `${topOffset}px`;
   roomEl.style.height = `${h}px`;
   window.scrollTo(0, 0);
   scrollChatToBottom();
@@ -212,16 +219,25 @@ function setFullscreenChatLayout(isRoomOpen) {
   const backBar = document.getElementById('universal-back-bar');
 
   if (isRoomOpen) {
+    try { window.Telegram?.WebApp?.expand?.(); } catch (e) {}
     document.body.style.overflow = 'hidden';
     if (headerEl) headerEl.classList.add('hidden');
     if (navEl) navEl.classList.add('hidden');
     if (backBar) backBar.classList.add('hidden');
     if (roomEl) {
-      roomEl.className = 'fixed top-0 left-0 right-0 z-40 flex flex-col bg-[#effaf5] max-w-md mx-auto p-2.5 gap-2';
+      roomEl.className = 'fixed top-0 left-0 right-0 z-50 flex flex-col bg-[#effaf5] max-w-md mx-auto p-0 gap-0';
+      const topPartnerBar = roomEl.firstElementChild;
+      if (topPartnerBar && topPartnerBar !== msgBox) {
+        topPartnerBar.classList.add('!rounded-none', '!rounded-b-2xl', '!border-t-0', '!border-x-0', '!m-0', '!px-3', '!py-2', 'shrink-0', 'shadow-xs');
+      }
+      const bottomBar = roomEl.lastElementChild;
+      if (bottomBar && bottomBar !== msgBox && bottomBar !== topPartnerBar) {
+        bottomBar.classList.add('!px-2.5', '!pb-2', '!pt-1.5', 'shrink-0');
+      }
       syncChatViewportHeight();
     }
     if (msgBox) {
-      msgBox.className = 'flex-1 min-h-0 overflow-y-auto px-1 py-2';
+      msgBox.className = 'flex-1 min-h-0 overflow-y-auto px-3 py-2';
       msgBox.style.height = 'auto';
       msgBox.style.maxHeight = 'none';
       msgBox.style.overflowAnchor = 'none';
@@ -229,6 +245,7 @@ function setFullscreenChatLayout(isRoomOpen) {
     }
     if (window.visualViewport && !window._flirtVpBound) {
       window.visualViewport.addEventListener('resize', syncChatViewportHeight);
+      window.visualViewport.addEventListener('scroll', syncChatViewportHeight);
       window._flirtVpBound = true;
     }
   } else {
@@ -238,6 +255,7 @@ function setFullscreenChatLayout(isRoomOpen) {
     if (roomEl) {
       roomEl.className = 'hidden space-y-3';
       roomEl.style.height = '';
+      roomEl.style.top = '';
     }
     if (chatResizeObserver) {
       chatResizeObserver.disconnect();
@@ -257,6 +275,62 @@ async function getMatchedUserIds(myId) {
   const set = new Set();
   (matches || []).forEach(m => set.add(m.user1_id === myId ? m.user2_id : m.user1_id));
   return set;
+}
+
+function renderChatOnlineStrip(partners) {
+  const unreadEl = document.getElementById('chat-unread-total');
+  const headerCard = unreadEl?.parentElement;
+  if (!headerCard) return;
+
+  let strip = document.getElementById('chat-online-strip');
+  const onlineUsers = (partners || []).filter(p => isPartnerOnline(p.last_seen_at));
+
+  if (!onlineUsers.length) {
+    if (strip) strip.remove();
+    return;
+  }
+
+  if (!strip) {
+    strip = document.createElement('div');
+    strip.id = 'chat-online-strip';
+    strip.className = 'flex-1 min-w-0 flex items-center gap-2.5 overflow-x-auto px-2 py-0.5';
+    strip.style.scrollbarWidth = 'none';
+    headerCard.insertBefore(strip, unreadEl);
+  }
+
+  strip.innerHTML = onlineUsers.map(p => {
+    const photo = p.photos?.[0] || 'https://placehold.co/100';
+    return `
+      <button type="button" onclick='openChatWithId("${p.id}")' class="flex flex-col items-center shrink-0 group active:scale-95 transition">
+        <div class="relative">
+          <img src="${photo}" class="w-10 h-10 rounded-full object-cover border-2 border-emerald-500 shadow-xs" />
+          <span class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white"></span>
+        </div>
+        <span class="text-[10px] font-bold text-slate-700 truncate max-w-[46px] mt-0.5">${escapeHtml(p.first_name || '')}</span>
+      </button>
+    `;
+  }).join('');
+}
+
+async function refreshChatOnlineStripOnly() {
+  if (!APP_STATE.profile || APP_STATE.activeTab !== 'chat' || APP_STATE.activeChatPartner) return;
+  const myId = APP_STATE.profile.id;
+  const [{ data: matches }, { data: msgs }] = await Promise.all([
+    sb.from('matches').select('user1_id, user2_id').or(`user1_id.eq.${myId},user2_id.eq.${myId}`),
+    sb.from('messages').select('sender_id, receiver_id').or(`sender_id.eq.${myId},receiver_id.eq.${myId}`).order('created_at', { ascending: false }).limit(80)
+  ]);
+
+  const partnerIds = new Set();
+  (matches || []).forEach(m => partnerIds.add(m.user1_id === myId ? m.user2_id : m.user1_id));
+  (msgs || []).forEach(m => partnerIds.add(m.sender_id === myId ? m.receiver_id : m.sender_id));
+
+  if (!partnerIds.size) {
+    renderChatOnlineStrip([]);
+    return;
+  }
+
+  const { data: partners } = await sb.from('profiles').select('id, first_name, photos, last_seen_at').in('id', Array.from(partnerIds));
+  renderChatOnlineStrip(partners || []);
 }
 
 // --- 1. LAYK BO'LIMI (TZ 10-band) ---
@@ -362,11 +436,14 @@ async function renderChatTab() {
   (msgs || []).forEach(m => partnerIds.add(m.sender_id === myId ? m.receiver_id : m.sender_id));
 
   if (!partnerIds.size) {
+    renderChatOnlineStrip([]);
+    document.getElementById('chat-unread-total').textContent = '0';
     listEl.innerHTML = `<div class="bg-white rounded-2xl p-6 text-center text-slate-500 border border-[#dbece4] text-sm">${isRu ? 'Пока нет чатов. Ставьте лайки анкетам!' : "Hozircha suhbatlar yo'q. Anketalarga layk bosing!"}</div>`;
     return;
   }
 
   const { data: partners } = await sb.from('profiles').select('*').in('id', Array.from(partnerIds));
+  renderChatOnlineStrip(partners || []);
   let totalUnread = 0;
 
   listEl.innerHTML = (partners || []).map(p => {
@@ -377,6 +454,7 @@ async function renderChatTab() {
     const lastMsg = pMsgs[0];
     const unread = pMsgs.filter(m => m.sender_id === p.id && !m.is_read).length;
     totalUnread += unread;
+    const online = isPartnerOnline(p.last_seen_at);
     const preview = !lastMsg ? (isRu ? 'Начните общение' : 'Suhbatni boshlang') :
       lastMsg.media_type === 'image' ? (isRu ? '🖼️ Фото' : '🖼️ Rasm') :
       lastMsg.media_type === 'video' ? (isRu ? '🎥 Видео' : '🎥 Video') :
@@ -384,7 +462,10 @@ async function renderChatTab() {
 
     return `
       <div onclick='openChatWithId("${p.id}")' class="bg-white rounded-2xl p-3 border border-[#dbece4] flex items-center gap-3 cursor-pointer active:scale-[0.99] transition">
-        <img src="${p.photos?.[0] || 'https://placehold.co/100'}" class="w-12 h-12 rounded-full object-cover border border-[#dbece4] shrink-0" />
+        <div class="relative shrink-0">
+          <img src="${p.photos?.[0] || 'https://placehold.co/100'}" class="w-12 h-12 rounded-full object-cover border border-[#dbece4]" />
+          ${online ? `<span class="absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white"></span>` : ''}
+        </div>
         <div class="flex-1 min-w-0">
           <div class="flex items-center justify-between">
             <span class="font-bold text-sm text-slate-900 truncate">${p.first_name}, ${p.age}</span>
@@ -957,6 +1038,10 @@ function subscribeRealtime() {
   if (!badgeSyncTimer) {
     badgeSyncTimer = setInterval(() => {
       refreshNotificationBadges();
+      if (APP_STATE.activeTab === 'chat' && !APP_STATE.activeChatPartner && Date.now() - lastOnlineStripSync > 15000) {
+        lastOnlineStripSync = Date.now();
+        refreshChatOnlineStripOnly();
+      }
     }, 5000);
   }
 
