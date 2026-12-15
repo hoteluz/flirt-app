@@ -5,9 +5,12 @@
 const ADMIN_TELEGRAM_IDS = ['8495733514'];
 const ADMIN_REPLY_PREFIX = '__ADMIN_REPLY__:';
 const ADMIN_INBOX_SEEN_KEY = 'flirt_admin_inbox_seen_ts';
+const USER_ADMIN_REPLY_SEEN_KEY = 'flirt_user_admin_reply_seen_ts';
 const ADMIN_PAGE_SIZE = 20;
 
 let _adminSearchTimer = null;
+let _userAdminReplyTimer = null;
+let _lastUserUnreadAdminCount = 0;
 
 let ADMIN_CACHE = {
   users: [],
@@ -23,11 +26,12 @@ let ADMIN_CACHE = {
   filter: 'all',
   query: '',
   section: 'users',
-  previewObuna: false
+  previewObuna: false,
+  userUnreadAdminReplies: 0
 };
 
-function adminToast(msg, isError) {
-  if (typeof window.showToast === 'function') {
+function adminToast(msg, isError, onClickFn) {
+  if (!onClickFn && typeof window.showToast === 'function') {
     window.showToast(msg);
     return;
   }
@@ -37,10 +41,20 @@ function adminToast(msg, isError) {
   el.id = 'flirt-admin-toast';
   el.className = `fixed top-4 left-1/2 -translate-x-1/2 z-[99999] px-4 py-2.5 rounded-2xl text-xs font-extrabold text-white shadow-lg ${
     isError ? 'bg-rose-600' : 'bg-teal-700'
-  }`;
+  } ${onClickFn ? 'cursor-pointer active:scale-95' : ''}`;
   el.textContent = msg;
+  if (onClickFn) {
+    el.onclick = () => {
+      el.remove();
+      onClickFn();
+    };
+  }
   document.body.appendChild(el);
-  setTimeout(() => el.remove(), 2600);
+  setTimeout(() => el.remove(), onClickFn ? 4500 : 2600);
+}
+
+function escapeAdminHtml(str) {
+  return String(str || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 function getSettingKey(regex, fallback, excludeRegex) {
@@ -76,6 +90,83 @@ function markInboxAsSeen() {
   });
   localStorage.setItem(ADMIN_INBOX_SEEN_KEY, String(maxTs));
   syncAdminNavTab();
+}
+
+function getCurrentUserLookupIds() {
+  const p = typeof APP_STATE !== 'undefined' ? APP_STATE.profile : null;
+  if (!p) return [];
+  const arr = [];
+  if (p.id) arr.push(String(p.id));
+  if (p.telegram_id) arr.push(String(p.telegram_id));
+  return Array.from(new Set(arr));
+}
+
+function syncUserProfileReplyBadge() {
+  const cnt = ADMIN_CACHE.userUnreadAdminReplies || 0;
+  const profBtn =
+    document.querySelector('button[onclick*="switchTab(\'profile\')"]') ||
+    document.querySelector('button[onclick*="switchTab(\\"profile\\")"]');
+
+  if (profBtn) {
+    profBtn.classList.add('relative');
+    let badge = profBtn.querySelector('.flirt-user-admin-reply-badge');
+    if (cnt > 0) {
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className =
+          'flirt-user-admin-reply-badge absolute -top-0.5 right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow-sm border-2 border-white';
+        profBtn.appendChild(badge);
+      }
+      badge.textContent = cnt;
+    } else if (badge) {
+      badge.remove();
+    }
+  }
+
+  const rowBadge = document.getElementById('profile-admin-reply-badge');
+  if (rowBadge) {
+    rowBadge.textContent = cnt;
+    rowBadge.classList.toggle('hidden', cnt === 0);
+  }
+}
+
+async function checkUserUnreadAdminReplies() {
+  if (typeof sb === 'undefined' || isCurrentUserAdmin()) return;
+  const ids = getCurrentUserLookupIds();
+  if (!ids.length) return;
+
+  const { data: rows, error } = await sb
+    .from('admin_messages')
+    .select('id, message, created_at')
+    .in('user_id', ids)
+    .like('message', `${ADMIN_REPLY_PREFIX}%`)
+    .order('created_at', { ascending: false })
+    .limit(20);
+
+  if (error || !Array.isArray(rows)) return;
+
+  const seenKey = `${USER_ADMIN_REPLY_SEEN_KEY}_${APP_STATE.profile.id}`;
+  const seenTs = Number(localStorage.getItem(seenKey) || 0);
+  const unreadCount = rows.filter(r => {
+    const t = r.created_at ? new Date(r.created_at).getTime() : 0;
+    return t > seenTs;
+  }).length;
+
+  ADMIN_CACHE.userUnreadAdminReplies = unreadCount;
+  syncUserProfileReplyBadge();
+
+  if (unreadCount > _lastUserUnreadAdminCount) {
+    const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
+    if (typeof playNotifSound === 'function') {
+      playNotifSound('Flirt', isRu ? '🛡️ Новый ответ от админа!' : '🛡️ Admindan yangi javob!');
+    }
+    adminToast(
+      isRu ? '🛡️ Новый ответ от админа! Нажмите, чтобы открыть' : "🛡️ Admindan javob keldi! Ko'rish uchun bosing",
+      false,
+      () => openAdminContactModal()
+    );
+  }
+  _lastUserUnreadAdminCount = unreadCount;
 }
 
 function cacheUsersIntoMap(list) {
@@ -134,6 +225,7 @@ window.renderProfileTab = function () {
   const usedSuper = Number(APP_STATE?.dailySuperUsed ?? p.daily_super_used ?? 0);
   const leftLikes = Math.max(0, maxLikes - usedLikes);
   const leftSuper = Math.max(0, maxSuper - usedSuper);
+  const replyCnt = ADMIN_CACHE.userUnreadAdminReplies || 0;
 
   box.innerHTML = `
     <div class="bg-white rounded-3xl p-4 border border-[#dbece4] shadow-sm space-y-4">
@@ -200,7 +292,11 @@ window.renderProfileTab = function () {
         <span class="text-sm font-semibold">${isRu ? '💬 Отзывы и предложения' : '💬 Fikr va takliflar'}</span><span class="text-slate-400">›</span>
       </button>
       <button onclick="openAdminContactModal()" class="w-full p-3.5 flex items-center justify-between text-left hover:bg-[#effaf5]">
-        <span class="text-sm font-semibold">${isRu ? '📞 Связаться с админом' : "📞 Admin bilan bog'lanish"}</span><span class="text-slate-400">›</span>
+        <span class="text-sm font-semibold">${isRu ? '📞 Связаться с админом' : "📞 Admin bilan bog'lanish"}</span>
+        <span class="flex items-center gap-2">
+          <span id="profile-admin-reply-badge" class="${replyCnt > 0 ? '' : 'hidden '}min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white text-[11px] font-extrabold flex items-center justify-center">${replyCnt}</span>
+          <span class="text-slate-400">›</span>
+        </span>
       </button>
       ${
         isAdm
@@ -211,6 +307,8 @@ window.renderProfileTab = function () {
       }
     </div>
   `;
+
+  syncUserProfileReplyBadge();
 };
 
 window.deleteMyAccount = async function () {
@@ -342,17 +440,28 @@ window.openAdminContactModal = async function () {
   const tgLink = tg ? `https://t.me/${tg.replace(/^@/, '')}` : '';
 
   let historyHtml = '';
-  if (APP_STATE?.profile?.id && typeof sb !== 'undefined') {
+  const ids = getCurrentUserLookupIds();
+  if (ids.length && typeof sb !== 'undefined') {
     const { data: rows } = await sb
       .from('admin_messages')
       .select('*')
-      .eq('user_id', APP_STATE.profile.id)
+      .in('user_id', ids)
       .order('created_at', { ascending: true })
       .limit(50);
 
     if (rows && rows.length) {
+      let maxTs = Date.now();
+      rows.forEach(r => {
+        const t = r.created_at ? new Date(r.created_at).getTime() : 0;
+        if (t > maxTs) maxTs = t;
+      });
+      localStorage.setItem(`${USER_ADMIN_REPLY_SEEN_KEY}_${APP_STATE.profile.id}`, String(maxTs));
+      ADMIN_CACHE.userUnreadAdminReplies = 0;
+      _lastUserUnreadAdminCount = 0;
+      syncUserProfileReplyBadge();
+
       historyHtml = `
-        <div class="max-h-48 overflow-y-auto space-y-2 p-2.5 rounded-2xl bg-[#effaf5] border border-[#dbece4]">
+        <div id="admin-contact-history" class="max-h-52 overflow-y-auto space-y-2 p-2.5 rounded-2xl bg-[#effaf5] border border-[#dbece4]">
           ${rows
             .map(r => {
               const raw = String(r.message || '');
@@ -362,10 +471,10 @@ window.openAdminContactModal = async function () {
               return `
                 <div class="flex ${isAdminReply ? 'justify-start' : 'justify-end'}">
                   <div class="max-w-[85%] rounded-2xl px-3 py-2 text-xs ${
-                    isAdminReply ? 'bg-white border border-teal-200 text-slate-800' : 'bg-teal-600 text-white'
+                    isAdminReply ? 'bg-white border border-teal-200 text-slate-800 shadow-xs' : 'bg-teal-600 text-white'
                   }">
                     <div class="text-[10px] font-extrabold opacity-75 mb-0.5">${isAdminReply ? '🛡️ Admin' : (isRu ? 'Вы' : 'Siz')}</div>
-                    <div class="whitespace-pre-wrap">${cleanTxt}</div>
+                    <div class="whitespace-pre-wrap">${escapeAdminHtml(cleanTxt)}</div>
                     <div class="text-[9px] opacity-60 mt-0.5 text-right">${timeStr}</div>
                   </div>
                 </div>
@@ -400,6 +509,11 @@ window.openAdminContactModal = async function () {
     </div>
   `
   );
+
+  setTimeout(() => {
+    const hBox = document.getElementById('admin-contact-history');
+    if (hBox) hBox.scrollTop = hBox.scrollHeight;
+  }, 60);
 };
 
 window.sendAdminContactMessage = async function () {
@@ -1117,7 +1231,7 @@ function renderAdminSectionContent() {
                 </span>
               </div>
 
-              <p class="text-sm text-slate-800 bg-[#effaf5] rounded-xl p-2.5 whitespace-pre-wrap">${text}</p>
+              <p class="text-sm text-slate-800 bg-[#effaf5] rounded-xl p-2.5 whitespace-pre-wrap">${escapeAdminHtml(text)}</p>
 
               <div class="flex gap-2">
                 ${
@@ -1168,7 +1282,7 @@ function renderAdminSectionContent() {
                 </div>
               </div>
 
-              <p class="text-sm text-slate-800 bg-rose-50/60 rounded-xl p-2.5">${rep.reason || rep.message || ''}</p>
+              <p class="text-sm text-slate-800 bg-rose-50/60 rounded-xl p-2.5">${escapeAdminHtml(rep.reason || rep.message || '')}</p>
 
               <div class="grid grid-cols-2 gap-2">
                 ${
@@ -1357,7 +1471,7 @@ window.sendAdminDirectReply = async function (userId) {
   const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
 
   const { error } = await sb.from('admin_messages').insert({
-    user_id: userId,
+    user_id: String(userId),
     message: ADMIN_REPLY_PREFIX + txt
   });
 
@@ -1433,7 +1547,7 @@ window.openAdminReportChat = async function (user1Id, user2Id) {
           }">
             <div class="text-[10px] font-extrabold opacity-75 mb-1">${senderName} ${isTarget ? '🚨' : ''}</div>
             ${media ? `<a href="${media}" target="_blank" class="underline block mb-1 break-all">📎 Media fayl</a>` : ''}
-            ${txt ? `<div class="whitespace-pre-wrap">${txt}</div>` : ''}
+            ${txt ? `<div class="whitespace-pre-wrap">${escapeAdminHtml(txt)}</div>` : ''}
             <div class="text-[9px] opacity-60 mt-1 text-right">${timeStr}</div>
           </div>
         </div>
@@ -1563,12 +1677,24 @@ document.addEventListener('DOMContentLoaded', () => {
   hideTanishuvTopLimitBar();
   if (ensureAdminState()) {
     loadAdminDashboardData(false);
+  } else {
+    checkUserUnreadAdminReplies();
   }
 });
 window.addEventListener('load', () => {
   hideTanishuvTopLimitBar();
-  ensureAdminState();
+  if (!ensureAdminState()) {
+    checkUserUnreadAdminReplies();
+  }
 });
+
+if (!_userAdminReplyTimer) {
+  _userAdminReplyTimer = setInterval(() => {
+    if (!isCurrentUserAdmin()) {
+      checkUserUnreadAdminReplies();
+    }
+  }, 8000);
+}
 
 let _adminBootTries = 0;
 const _adminBootWatcher = setInterval(() => {
@@ -1578,6 +1704,8 @@ const _adminBootWatcher = setInterval(() => {
     if (typeof renderProfileTab === 'function' && document.getElementById('profile-summary-card')) {
       renderProfileTab();
     }
+  } else {
+    checkUserUnreadAdminReplies();
   }
   if (_adminBootTries > 40) {
     clearInterval(_adminBootWatcher);
