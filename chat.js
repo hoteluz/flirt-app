@@ -442,12 +442,12 @@ async function renderLikesTab() {
 
     return `
       <div class="bg-white rounded-2xl p-3 border border-[#dbece4] flex items-center gap-3">
-        <img src="${photo}" onclick="openUserProfileModal('${u.id}')" class="w-16 h-16 rounded-2xl object-cover border border-[#dbece4] shrink-0 cursor-pointer" />
+        <img src="${photo}" onclick="openUserProfileModal('${u.id}', 'likes')" class="w-16 h-16 rounded-2xl object-cover border border-[#dbece4] shrink-0 cursor-pointer" />
         <div class="flex-1 min-w-0">
           <div class="font-bold text-sm text-slate-900 truncate">${u.first_name}, ${u.age}</div>
           <div class="text-[11px] text-rose-500 font-bold">${badge}</div>
           <div class="flex gap-2 mt-2">
-            <button onclick="openUserProfileModal('${u.id}')" class="px-3 py-1.5 rounded-xl bg-[#effaf5] border border-[#dbece4] text-xs font-bold text-slate-700">${isRu ? '👤 Профиль' : '👤 Profil'}</button>
+            <button onclick="openUserProfileModal('${u.id}', 'likes')" class="px-3 py-1.5 rounded-xl bg-[#effaf5] border border-[#dbece4] text-xs font-bold text-slate-700">${isRu ? '👤 Профиль' : '👤 Profil'}</button>
             <button onclick='acceptLikeAndChat("${u.id}")' class="px-3 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-bold">${isRu ? '💬 Принять и написать' : '💬 Qabul qilish va yozish'}</button>
           </div>
         </div>
@@ -667,7 +667,7 @@ function openChatPartnerProfile() {
   if (APP_STATE.activeChatPartner) {
     stopChatLiveSync();
     setFullscreenChatLayout(false);
-    openUserProfileModal(APP_STATE.activeChatPartner.id);
+    openUserProfileModal(APP_STATE.activeChatPartner.id, 'chat');
   }
 }
 
@@ -1321,7 +1321,7 @@ async function openNotifications() {
           <img src="${u.photos?.[0] || ''}" class="w-10 h-10 rounded-full object-cover ${prem ? '' : 'blur-lock'}" />
           <div class="min-w-0"><div class="font-bold text-xs truncate">👀 ${prem ? u.first_name : '****'}</div><div class="text-[11px] text-amber-700">${isRu ? 'Посмотрел(а) вашу анкету' : "Anketangizni ko'rdi"}</div></div>
         </div>
-        <button onclick="closeGenericModal(); ${prem ? `openUserProfileModal('${u.id}')` : `switchTab('premium')`}" class="px-3 py-1.5 rounded-xl bg-white border border-amber-200 text-amber-800 text-xs font-bold shrink-0">${prem ? (isRu ? 'Профиль' : 'Profil') : 'Premium'}</button>
+        <button onclick="closeGenericModal(); ${prem ? `openUserProfileModal('${u.id}', 'guest')` : `switchTab('premium')`}" class="px-3 py-1.5 rounded-xl bg-white border border-amber-200 text-amber-800 text-xs font-bold shrink-0">${prem ? (isRu ? 'Профиль' : 'Profil') : 'Premium'}</button>
       </div>
     `;
   });
@@ -1336,12 +1336,35 @@ function closeUserProfilePage() {
   switchTab(APP_STATE.activeTab || 'likes');
 }
 
-async function openUserProfileModal(userId) {
+function openGuestChat(userId, isMatched) {
+  const isRu = APP_STATE.lang === 'ru';
+  if (!isMatched && !isUserPremium(APP_STATE.profile)) {
+    alert(isRu ? 'Написать гостю могут только Premium подписчики!' : 'Mehmonga xabar yozish faqat Premium obunachilar uchun!');
+    switchTab('premium');
+    return;
+  }
+  openChatWithId(userId);
+}
+
+async function openUserProfileModal(userId, source) {
   const isRu = APP_STATE.lang === 'ru';
   closeGenericModal();
 
-  const { data: u } = await sb.from('profiles').select('*').eq('id', userId).maybeSingle();
+  const myId = APP_STATE.profile?.id;
+  const [{ data: u }, likeRes, matchRes] = await Promise.all([
+    sb.from('profiles').select('*').eq('id', userId).maybeSingle(),
+    myId
+      ? sb.from('swipes').select('id').eq('swiper_id', userId).eq('target_id', myId).in('action', ['like', 'superlike']).maybeSingle()
+      : Promise.resolve({ data: null }),
+    myId
+      ? sb.from('matches').select('id').or(`and(user1_id.eq.${myId},user2_id.eq.${userId}),and(user1_id.eq.${userId},user2_id.eq.${myId})`).maybeSingle()
+      : Promise.resolve({ data: null })
+  ]);
   if (!u) return;
+
+  const isMatched = !!matchRes?.data;
+  const hasIncomingLike = !!likeRes?.data;
+  const showAcceptBtn = hasIncomingLike && !isMatched && source !== 'guest';
 
   ['discover', 'likes', 'chat', 'profile', 'edit-profile', 'premium'].forEach(v => {
     document.getElementById(`view-${v}`).classList.add('hidden');
@@ -1421,9 +1444,15 @@ async function openUserProfileModal(userId) {
         ` : ''}
 
         <div class="space-y-2 pt-2">
-          <button onclick='acceptLikeAndChat("${u.id}")' class="w-full py-3 rounded-2xl bg-teal-600 text-white font-bold text-sm shadow-sm active:scale-95 transition">
-            ${isRu ? '💬 Принять и написать' : '💬 Qabul qilish va yozish'}
-          </button>
+          ${showAcceptBtn ? `
+            <button onclick='acceptLikeAndChat("${u.id}")' class="w-full py-3 rounded-2xl bg-teal-600 text-white font-bold text-sm shadow-sm active:scale-95 transition">
+              ${isRu ? '💬 Принять и написать' : '💬 Qabul qilish va yozish'}
+            </button>
+          ` : `
+            <button onclick='openGuestChat("${u.id}", ${isMatched})' class="w-full py-3 rounded-2xl bg-teal-600 text-white font-bold text-sm shadow-sm active:scale-95 transition">
+              ${isRu ? '💬 Написать сообщение' : '💬 Xabar yozish'}
+            </button>
+          `}
           <button onclick="openReportBlockModal('${u.id}', '${u.first_name}')" class="w-full py-2.5 rounded-2xl bg-rose-50 text-rose-600 text-xs font-semibold border border-rose-100">
             🚩 ${t('reportBlock')}
           </button>
