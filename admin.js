@@ -57,6 +57,32 @@ function escapeAdminHtml(str) {
   return String(str || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+function formatShortDate(val) {
+  if (!val) return '';
+  const d = new Date(val);
+  if (isNaN(d.getTime())) return '';
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  return `${dd}.${mm}.${yyyy}`;
+}
+
+function getPremiumDateRange(u) {
+  if (!u) return null;
+  const endTs = u.premium_until ? new Date(u.premium_until).getTime() : NaN;
+  const startRaw = u.premium_started_at || u.premium_start || null;
+  let startTs = startRaw ? new Date(startRaw).getTime() : NaN;
+
+  if (isNaN(startTs) && !isNaN(endTs)) {
+    startTs = endTs - 30 * 24 * 60 * 60 * 1000;
+  }
+
+  return {
+    start: !isNaN(startTs) ? formatShortDate(startTs) : '',
+    end: !isNaN(endTs) ? formatShortDate(endTs) : ''
+  };
+}
+
 function getSettingKey(regex, fallback, excludeRegex) {
   const s = (typeof APP_STATE !== 'undefined' && APP_STATE.settings) || {};
   return (
@@ -209,6 +235,7 @@ window.renderProfileTab = function () {
   if (!p) return;
 
   const prem = typeof isUserPremium === 'function' ? isUserPremium(p) : false;
+  const premDates = prem ? getPremiumDateRange(p) : null;
   const isAdm = isCurrentUserAdmin(p);
   const photo = p.photos?.[0] || 'https://placehold.co/150';
   const box = document.getElementById('profile-summary-card');
@@ -273,6 +300,15 @@ window.renderProfileTab = function () {
               ? isRu ? 'Подписка активна · Безлимит лайков' : 'Obuna faol · Cheksiz layk'
               : `${price.toLocaleString()} ${isRu ? 'сум / мес' : "so'm / oy"}`
           }</div>
+          ${
+            premDates && (premDates.start || premDates.end)
+              ? `<div class="text-[11px] font-bold text-amber-900 mt-0.5">📅 ${
+                  premDates.start && premDates.end
+                    ? (isRu ? `с ${premDates.start} по ${premDates.end}` : `${premDates.start} — ${premDates.end}`)
+                    : (premDates.end ? (isRu ? `до ${premDates.end}` : `${premDates.end} gacha`) : '')
+                }</div>`
+              : ''
+          }
         </div>
         <span class="text-xs font-bold text-amber-800">${isRu ? 'Открыть →' : 'Ochish →'}</span>
       </div>
@@ -550,6 +586,7 @@ function renderNormalPremiumPage(showBackToAdmin) {
   const isRu = typeof APP_STATE !== 'undefined' && APP_STATE.lang === 'ru';
   const p = typeof APP_STATE !== 'undefined' ? APP_STATE.profile : null;
   const prem = typeof isUserPremium === 'function' ? isUserPremium(p) : false;
+  const premDates = prem ? getPremiumDateRange(p) : null;
   const s = (typeof APP_STATE !== 'undefined' && APP_STATE.settings) || {};
   const price = Number(s.premium_price_uzs || 45000);
   const swipeKey = getSettingKey(/swipe/i, 'free_daily_swipes');
@@ -595,7 +632,18 @@ function renderNormalPremiumPage(showBackToAdmin) {
 
         ${
           prem
-            ? `<div class="w-full py-3 rounded-2xl bg-emerald-600 text-white text-center text-sm font-extrabold">✓ ${isRu ? 'Premium активен' : 'Premium obuna faol'}</div>`
+            ? `<div class="w-full py-3 rounded-2xl bg-emerald-600 text-white text-center text-sm font-extrabold">
+                <div>✓ ${isRu ? 'Premium активен' : 'Premium obuna faol'}</div>
+                ${
+                  premDates && (premDates.start || premDates.end)
+                    ? `<div class="text-[11px] font-semibold text-emerald-100 mt-0.5">📅 ${
+                        premDates.start && premDates.end
+                          ? (isRu ? `с ${premDates.start} по ${premDates.end}` : `${premDates.start} — ${premDates.end}`)
+                          : (premDates.end ? (isRu ? `до ${premDates.end}` : `${premDates.end} gacha`) : '')
+                      }</div>`
+                    : ''
+                }
+              </div>`
             : `<button onclick="buyPremiumSubscription(${price})" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-rose-500 to-amber-500 text-white text-sm font-extrabold shadow-md active:scale-95">
                 💳 ${isRu ? `Купить Premium (${price.toLocaleString()} сум)` : `Payme orqali Premium sotib olish (${price.toLocaleString()} so'm)`}
               </button>`
@@ -1362,9 +1410,10 @@ function renderAdminUsersList() {
     html += pageUsers.map(u => {
       const photo = u.photos?.[0] || 'https://placehold.co/100';
       const prem = isAdminUserPremium(u);
+      const premDates = prem ? getPremiumDateRange(u) : null;
       const online = isAdminUserOnline(u);
       const blocked = !!u.is_blocked;
-      const regDate = u.created_at ? new Date(u.created_at).toLocaleDateString() : '';
+      const regDate = u.created_at ? formatShortDate(u.created_at) : '';
 
       return `
         <div class="bg-white rounded-2xl p-3 border ${blocked ? 'border-rose-300 bg-rose-50/40' : 'border-[#dbece4]'} shadow-sm space-y-2.5">
@@ -1380,6 +1429,15 @@ function renderAdminUsersList() {
                 </div>
                 <div class="text-[11px] text-slate-500 truncate">📍 ${u.birth_region || '-'}</div>
                 <div class="text-[10px] text-slate-400">TG: ${u.telegram_id || '-'} ${regDate ? `· ${regDate}` : ''}</div>
+                ${
+                  prem && premDates && (premDates.start || premDates.end)
+                    ? `<div class="text-[10px] font-bold text-amber-700 mt-0.5">👑 ${
+                        premDates.start && premDates.end
+                          ? (isRu ? `с ${premDates.start} по ${premDates.end}` : `${premDates.start} — ${premDates.end}`)
+                          : (premDates.end ? (isRu ? `до ${premDates.end}` : `${premDates.end} gacha`) : '')
+                      }</div>`
+                    : ''
+                }
               </div>
             </div>
           </div>
@@ -1640,6 +1698,14 @@ window.adminTogglePremium = async function (userId, currentlyPrem) {
     if (target) {
       target.is_premium = nextVal;
       target.premium_until = until;
+    }
+    if (ADMIN_CACHE.userMap[userId]) {
+      ADMIN_CACHE.userMap[userId].is_premium = nextVal;
+      ADMIN_CACHE.userMap[userId].premium_until = until;
+    }
+    if (typeof APP_STATE !== 'undefined' && APP_STATE.profile && APP_STATE.profile.id === userId) {
+      APP_STATE.profile.is_premium = nextVal;
+      APP_STATE.profile.premium_until = until;
     }
     await fetchAdminUserCounts();
     renderAdminDashboardBody();
